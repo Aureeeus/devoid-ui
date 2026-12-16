@@ -105,6 +105,9 @@ export type KeybindListConfig = {
 	ShowMode: boolean?,
 	TextSize: number?,
 	FontRole: FontRole?,
+	HeaderTextSize: number?,
+	HeaderAlignment: Enum.TextXAlignment?,
+	CenterHeader: boolean?,
 }
 
 export type WatermarkConfig = {
@@ -118,8 +121,11 @@ export type WatermarkConfig = {
 	Position: UDim2?,
 	Draggable: boolean?,
 	Lowercase: boolean?,
+	Width: number?,
 	TextSize: number?,
 	FontRole: FontRole?,
+	TextAlignment: Enum.TextXAlignment?,
+	CenterText: boolean?,
 }
 
 export type ToggleConfig = {

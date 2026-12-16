@@ -17,6 +17,8 @@ local Hud = {
 	_watermarkDraggable = true,
 	_watermarkLowercase = true,
 	_watermarkRawText = "devoid",
+	_watermarkWidth = nil :: number?,
+	_watermarkTextAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
 	_keybindOuterStroke = nil :: UIStroke?,
 	_keybindInner = nil :: Frame?,
 	_ghostRail = nil :: Frame?,
@@ -35,6 +37,7 @@ local Hud = {
 	_keybindAccentColor = nil :: Color3?,
 	_keybindTextSize = nil :: number?,
 	_keybindFontRole = nil :: Types.FontRole?,
+	_keybindHeaderAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
 	_listedCount = 0,
 	_activeCount = 0,
 	_modeColumnWidth = 0,
@@ -44,24 +47,6 @@ local Hud = {
 	_pendingWidthKeys = {} :: { [string]: boolean },
 	_widthEpoch = 0,
 }
-
-local function syncWatermarkHeight()
-	if Registry.watermarkFrame and Hud._watermarkLabel then
-		local watermarkHeight = Common.computeLineHeight(Hud._watermarkLabel.TextSize, 9, 20)
-		if Registry.watermarkFrame.Size.Y.Offset ~= watermarkHeight then
-			Registry.watermarkFrame.Size = UDim2.fromOffset(0, watermarkHeight)
-		end
-	end
-end
-
-local function syncEmptyLabelHeight()
-	if Hud._emptyLabel then
-		local emptyHeight = Common.computeLineHeight(Hud._emptyLabel.TextSize, 4, 15)
-		if Hud._emptyLabel.Size.Y.Offset ~= emptyHeight then
-			Hud._emptyLabel.Size = UDim2.new(1, 0, 0, emptyHeight)
-		end
-	end
-end
 
 local function syncWatermarkPadding()
 	if not Hud._watermarkPadding then
@@ -73,6 +58,63 @@ local function syncWatermarkPadding()
 		Hud._watermarkPadding.PaddingLeft = UDim.new(0, 19)
 	else
 		Hud._watermarkPadding.PaddingLeft = UDim.new(0, 10)
+	end
+end
+
+local function resolveTextXAlignment(explicitAlignment: Enum.TextXAlignment?, centerFlag: boolean?): Enum.TextXAlignment?
+	if explicitAlignment ~= nil then
+		if
+			explicitAlignment == Enum.TextXAlignment.Left
+			or explicitAlignment == Enum.TextXAlignment.Center
+			or explicitAlignment == Enum.TextXAlignment.Right
+		then
+			return explicitAlignment
+		end
+		return nil
+	end
+	if centerFlag ~= nil then
+		return if centerFlag == true then Enum.TextXAlignment.Center else Enum.TextXAlignment.Left
+	end
+	return nil
+end
+
+function Hud.applyWatermarkStyle()
+	local watermarkOuter = Registry.watermarkFrame
+	local watermarkInner = Hud._watermarkSpecular
+	local watermarkLabel = Hud._watermarkLabel
+	if not watermarkOuter or not watermarkInner or not watermarkLabel then
+		return
+	end
+
+	local watermarkHeight = Common.computeLineHeight(watermarkLabel.TextSize, 9, 20)
+	local fixedWidth = Hud._watermarkWidth
+	if fixedWidth ~= nil then
+		watermarkOuter.AutomaticSize = Enum.AutomaticSize.None
+		watermarkOuter.Size = UDim2.fromOffset(fixedWidth, watermarkHeight)
+		watermarkInner.AutomaticSize = Enum.AutomaticSize.None
+		watermarkInner.Size = UDim2.fromScale(1, 1)
+		watermarkLabel.AutomaticSize = Enum.AutomaticSize.None
+		watermarkLabel.Size = UDim2.fromScale(1, 1)
+		watermarkLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	else
+		watermarkOuter.AutomaticSize = Enum.AutomaticSize.X
+		watermarkOuter.Size = UDim2.fromOffset(0, watermarkHeight)
+		watermarkInner.AutomaticSize = Enum.AutomaticSize.X
+		watermarkInner.Size = UDim2.new(0, 0, 1, 0)
+		watermarkLabel.AutomaticSize = Enum.AutomaticSize.X
+		watermarkLabel.Size = UDim2.new(0, 0, 1, 0)
+		watermarkLabel.TextTruncate = Enum.TextTruncate.None
+	end
+	watermarkLabel.TextXAlignment = Hud._watermarkTextAlignment
+	syncWatermarkPadding()
+end
+
+local function syncEmptyLabelHeight()
+	if Hud._emptyLabel then
+		local emptyHeight = Common.computeLineHeight(Hud._emptyLabel.TextSize, 4, 15)
+		if Hud._emptyLabel.Size.Y.Offset ~= emptyHeight then
+			Hud._emptyLabel.Size = UDim2.new(1, 0, 0, emptyHeight)
+		end
 	end
 end
 
@@ -305,13 +347,18 @@ function Hud.applyKeybindStyle()
 	if Hud._keybindHeaderRule then
 		Hud._keybindHeaderRule.Visible = showTopLine
 	end
+	local headerAlignment = Hud._keybindHeaderAlignment
 	if Hud._tacticalHeaderTitle then
+		Hud._tacticalHeaderTitle.TextXAlignment = headerAlignment
 		Hud._tacticalHeaderTitle.Position = UDim2.fromOffset(8, if showTopLine then 2 else 0)
 		Hud._tacticalHeaderTitle.Size = UDim2.new(1, -16, 0, tacticalHeaderHeight - (if showTopLine then 3 else 1))
 	end
 	if Hud._ghostHeader then
 		Hud._ghostHeader.Visible = isGhost
 		Hud._ghostHeader.Size = UDim2.new(1, 0, 0, ghostHeaderHeight)
+	end
+	if Hud._ghostHeaderLabel then
+		Hud._ghostHeaderLabel.TextXAlignment = headerAlignment
 	end
 	if Hud._keybindBody then
 		Hud._keybindBody.Position = UDim2.fromOffset(0, if isGhost then ghostHeaderHeight else (tacticalHeaderHeight + 1))
@@ -343,6 +390,8 @@ function Hud.init(hudLayer: Frame)
 	Hud._watermarkDraggable = true
 	Hud._watermarkLowercase = true
 	Hud._watermarkRawText = "devoid"
+	Hud._watermarkWidth = nil
+	Hud._watermarkTextAlignment = Enum.TextXAlignment.Left
 	Hud._keybindOuterStroke = nil
 	Hud._keybindInner = nil
 	Hud._ghostRail = nil
@@ -361,6 +410,7 @@ function Hud.init(hudLayer: Frame)
 	Hud._keybindAccentColor = nil
 	Hud._keybindTextSize = nil
 	Hud._keybindFontRole = nil
+	Hud._keybindHeaderAlignment = Enum.TextXAlignment.Left
 	Hud._listedCount = 0
 	Hud._activeCount = 0
 	Hud._modeColumnWidth = 0
@@ -601,7 +651,7 @@ function Hud.init(hudLayer: Frame)
 	Hud._emptyLabel = emptyLabel
 
 	local function syncHudLayout()
-		syncWatermarkHeight()
+		Hud.applyWatermarkStyle()
 		syncEmptyLabelHeight()
 		Hud.applyKeybindStyle()
 		syncKeybindColumnWidths(true)
@@ -619,6 +669,8 @@ function Hud.setWatermark(text: string)
 end
 
 function Hud.configureWatermark(config: Types.WatermarkConfig)
+	local styleChanged = false
+
 	if config.Lowercase ~= nil then
 		Hud._watermarkLowercase = config.Lowercase == true
 		Hud.setWatermark(Hud._watermarkRawText)
@@ -631,6 +683,13 @@ function Hud.configureWatermark(config: Types.WatermarkConfig)
 	end
 	if config.Position ~= nil and Registry.watermarkFrame then
 		Registry.watermarkFrame.Position = config.Position
+	end
+	if type(config.Width) == "number" and config.Width == config.Width then
+		local nextWidth: number? = if config.Width > 0 then math.max(80, math.round(config.Width)) else nil
+		if Hud._watermarkWidth ~= nextWidth then
+			Hud._watermarkWidth = nextWidth
+			styleChanged = true
+		end
 	end
 	if Hud._watermarkSpecular then
 		if config.ShowTopLine ~= nil then
@@ -676,12 +735,22 @@ function Hud.configureWatermark(config: Types.WatermarkConfig)
 		if config.FontRole ~= nil then
 			Theme.registerFont(Hud._watermarkLabel, config.FontRole)
 		end
-		if config.TextSize ~= nil then
-			Theme.setInstanceTextSize(Hud._watermarkLabel, config.TextSize, true)
-			syncWatermarkHeight()
+		if config.TextSize ~= nil and Theme.setInstanceTextSize(Hud._watermarkLabel, config.TextSize, true) then
+			styleChanged = true
 		end
 	end
-	syncWatermarkPadding()
+	if config.TextAlignment ~= nil or config.CenterText ~= nil then
+		local nextAlignment = resolveTextXAlignment(config.TextAlignment, config.CenterText)
+		if nextAlignment ~= nil and nextAlignment ~= Hud._watermarkTextAlignment then
+			Hud._watermarkTextAlignment = nextAlignment
+			styleChanged = true
+		end
+	end
+	if styleChanged then
+		Hud.applyWatermarkStyle()
+	else
+		syncWatermarkPadding()
+	end
 end
 
 function Hud.setWatermarkVisibility(visible: boolean)
@@ -767,17 +836,27 @@ function Hud.configureKeybindList(config: Types.KeybindListConfig)
 		end
 		rowsChanged = true
 	end
+	if config.HeaderTextSize ~= nil then
+		if Hud._tacticalHeaderTitle and Theme.setInstanceTextSize(Hud._tacticalHeaderTitle, config.HeaderTextSize, true) then
+			styleChanged = true
+		end
+		if Hud._ghostHeaderLabel and Theme.setInstanceTextSize(Hud._ghostHeaderLabel, config.HeaderTextSize, true) then
+			styleChanged = true
+		end
+	end
+	if config.HeaderAlignment ~= nil or config.CenterHeader ~= nil then
+		local nextAlignment = resolveTextXAlignment(config.HeaderAlignment, config.CenterHeader)
+		if nextAlignment ~= nil and nextAlignment ~= Hud._keybindHeaderAlignment then
+			Hud._keybindHeaderAlignment = nextAlignment
+			styleChanged = true
+		end
+	end
 	if config.Style ~= nil then
 		Hud.setKeybindStyle(config.Style)
-		if rowsChanged then
-			syncKeybindColumnWidths(true)
-		end
 	elseif styleChanged then
 		Hud.applyKeybindStyle()
-		if rowsChanged then
-			syncKeybindColumnWidths(true)
-		end
-	elseif rowsChanged then
+	end
+	if rowsChanged then
 		syncKeybindColumnWidths(true)
 	end
 	if config.AutoHide ~= nil then
