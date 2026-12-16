@@ -1654,6 +1654,46 @@ __modules["Components/Common"] = function()
 		}) :: UIStroke
 	end
 
+	local function addBorderEdge(
+		parent: Frame,
+		name: string,
+		position: UDim2,
+		size: UDim2,
+		anchorPoint: Vector2?,
+		colorToken: string,
+		zIndex: number
+	)
+		local edgeProperties: { [string]: any } = {
+			Name = name,
+			Position = position,
+			Size = size,
+			BorderSizePixel = 0,
+			ZIndex = zIndex,
+			Parent = parent,
+		}
+		if anchorPoint then
+			edgeProperties.AnchorPoint = anchorPoint
+		end
+		Theme.create("Frame", edgeProperties, {
+			BackgroundColor3 = colorToken,
+		})
+	end
+
+	-- Renders crisp 1px inner Frame borders strictly inside parent bounds so containers avoid UIStroke outward bleed and scale blur.
+	function Common.addContainerBorders(parent: Frame, zIndex: number, includeTopOuter: boolean?)
+		addBorderEdge(parent, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), nil, "BorderOuter", zIndex)
+		addBorderEdge(parent, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, 1, 1, 0), Vector2.new(1, 0), "BorderOuter", zIndex)
+		addBorderEdge(parent, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, 1), Vector2.new(0, 1), "BorderOuter", zIndex)
+		local innerTopOffset = if includeTopOuter then 2 else 1
+		local innerHeightOffset = if includeTopOuter then -3 else -2
+		if includeTopOuter then
+			addBorderEdge(parent, "OuterBorderTop", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), nil, "BorderOuter", zIndex)
+		end
+		addBorderEdge(parent, "InnerBorderLeft", UDim2.fromOffset(1, innerTopOffset), UDim2.new(0, 1, 1, innerHeightOffset), nil, "BorderStrong", zIndex)
+		addBorderEdge(parent, "InnerBorderRight", UDim2.new(1, -1, 0, innerTopOffset), UDim2.new(0, 1, 1, innerHeightOffset), Vector2.new(1, 0), "BorderStrong", zIndex)
+		addBorderEdge(parent, "InnerBorderBottom", UDim2.new(0, 1, 1, -1), UDim2.new(1, -2, 0, 1), Vector2.new(0, 1), "BorderStrong", zIndex)
+	end
+
 	function Common.addPadding(parent: Instance, top: number, right: number, bottom: number, left: number): UIPadding
 		return Theme.create("UIPadding", {
 			PaddingTop = UDim.new(0, top),
@@ -1851,6 +1891,13 @@ __modules["Components/Common"] = function()
 
 	function Common.computeLineHeight(textSize: number, padding: number, minHeight: number): number
 		return math.max(minHeight, textSize + padding)
+	end
+
+	-- Matches Groupbox notched-header top clearance so side-by-side Groupbox and Tabbox surfaces align on the same Y baseline.
+	function Common.computeGroupTopPadding(headerTextSize: number?): number
+		local resolvedTextSize = headerTextSize or Theme.getScaledTextSize(14, "Header")
+		local headerHeight = Common.computeLineHeight(resolvedTextSize, 4, 18)
+		return math.max(8, math.floor(headerHeight / 2) - 1)
 	end
 
 	function Common.setRowVisible(target: GuiObject, visible: boolean): boolean
@@ -7748,31 +7795,6 @@ __modules["Containers/Groupbox"] = function()
 
 	local Groupbox = {}
 
-	local function addBorderEdge(
-		parent: Frame,
-		name: string,
-		position: UDim2,
-		size: UDim2,
-		anchorPoint: Vector2?,
-		colorToken: string,
-		zIndex: number
-	)
-		local edgeProperties: { [string]: any } = {
-			Name = name,
-			Position = position,
-			Size = size,
-			BorderSizePixel = 0,
-			ZIndex = zIndex,
-			Parent = parent,
-		}
-		if anchorPoint then
-			edgeProperties.AnchorPoint = anchorPoint
-		end
-		Theme.create("Frame", edgeProperties, {
-			BackgroundColor3 = colorToken,
-		})
-	end
-
 	function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: string, layoutOrder: number)
 		local displayTitle = Common.formatText(title)
 		local searchTitle = string.lower(title)
@@ -7787,7 +7809,7 @@ __modules["Containers/Groupbox"] = function()
 			ZIndex = Registry.zLayers.Base + 1,
 			Parent = parentColumn,
 		}) :: Frame
-		local boxPadding = Common.addPadding(boxOuter, 8, 0, 0, 0)
+		local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
 
 		local boxInner = Theme.create("Frame", {
 			Name = "BoxInner",
@@ -7802,14 +7824,8 @@ __modules["Containers/Groupbox"] = function()
 		}) :: Frame
 		Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
 
-		local borderZ = Registry.zLayers.Base + 2
 		-- 3-sided borders (Left, Right, Bottom) leave the top edge open for the notched header.
-		addBorderEdge(boxInner, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), nil, "BorderOuter", borderZ)
-		addBorderEdge(boxInner, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, 1, 1, 0), Vector2.new(1, 0), "BorderOuter", borderZ)
-		addBorderEdge(boxInner, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, 1), Vector2.new(0, 1), "BorderOuter", borderZ)
-		addBorderEdge(boxInner, "InnerBorderLeft", UDim2.fromOffset(1, 1), UDim2.new(0, 1, 1, -2), nil, "BorderStrong", borderZ)
-		addBorderEdge(boxInner, "InnerBorderRight", UDim2.new(1, -1, 0, 1), UDim2.new(0, 1, 1, -2), Vector2.new(1, 0), "BorderStrong", borderZ)
-		addBorderEdge(boxInner, "InnerBorderBottom", UDim2.new(0, 1, 1, -1), UDim2.new(1, -2, 0, 1), Vector2.new(0, 1), "BorderStrong", borderZ)
+		Common.addContainerBorders(boxInner, Registry.zLayers.Base + 2, false)
 
 		local _, headerTitle = Common.createHeaderRule(boxInner, displayTitle, "BgSurface", Registry.zLayers.Base + 3, {
 			TextSize = 14,
@@ -7840,7 +7856,7 @@ __modules["Containers/Groupbox"] = function()
 			end
 			lastHeaderHeight = headerHeight
 			local halfHeight = math.floor(headerHeight / 2)
-			boxPadding.PaddingTop = UDim.new(0, math.max(8, halfHeight - 1))
+			boxPadding.PaddingTop = UDim.new(0, Common.computeGroupTopPadding(headerTitle.TextSize))
 			body.Position = UDim2.fromOffset(0, halfHeight + 2)
 		end
 		syncGroupboxHeaderSpacing()
@@ -7892,15 +7908,7 @@ __modules["Containers/Tabbox"] = function()
 			ZIndex = Registry.zLayers.Base + 1,
 			Parent = parentColumn,
 		}) :: Frame
-		Common.addPadding(boxOuter, 1, 1, 1, 1)
-
-		Theme.create("UIStroke", {
-			Thickness = 1,
-			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			Parent = boxOuter,
-		}, {
-			Color = "BorderOuter",
-		})
+		local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
 
 		local boxInner = Theme.create("Frame", {
 			Name = "BoxInner",
@@ -7913,13 +7921,15 @@ __modules["Containers/Tabbox"] = function()
 		}, {
 			BackgroundColor3 = "BgSurface",
 		}) :: Frame
-		Common.addStroke(boxInner, "BorderStrong", 1)
 		Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
+
+		-- Render borders above TabStrip buttons so opaque tab headers never overwrite the 2px frame outline.
+		Common.addContainerBorders(boxInner, Registry.zLayers.Base + 5, true)
 
 		Theme.create("Frame", {
 			Name = "HighlightBar",
-			Position = UDim2.fromOffset(0, 0),
-			Size = UDim2.new(1, 0, 0, 2),
+			Position = UDim2.fromOffset(1, 1),
+			Size = UDim2.new(1, -2, 0, 1),
 			BorderSizePixel = 0,
 			ZIndex = Registry.zLayers.Base + 4,
 			Parent = boxInner,
@@ -7929,8 +7939,8 @@ __modules["Containers/Tabbox"] = function()
 
 		local tabStrip = Theme.create("Frame", {
 			Name = "TabStrip",
-			Position = UDim2.fromOffset(0, 2),
-			Size = UDim2.new(1, 0, 0, 20),
+			Position = UDim2.fromOffset(2, 2),
+			Size = UDim2.new(1, -4, 0, 20),
 			BackgroundTransparency = 1,
 			ZIndex = Registry.zLayers.Base + 2,
 			Parent = boxInner,
@@ -7943,9 +7953,16 @@ __modules["Containers/Tabbox"] = function()
 		}
 		local subtabOrder: { any } = {}
 		local activeSubtab: any = nil
+		local lastTopPadding = -1
 		local lastStripHeight = -1
 
 		local function syncTabboxLayout()
+			local nextTopPadding = Common.computeGroupTopPadding()
+			if nextTopPadding ~= lastTopPadding then
+				lastTopPadding = nextTopPadding
+				boxPadding.PaddingTop = UDim.new(0, nextTopPadding)
+			end
+
 			local maxTextSize = 12
 			for _, subtab in subtabOrder do
 				if subtab.HeaderButton.TextSize > maxTextSize then
@@ -7957,11 +7974,12 @@ __modules["Containers/Tabbox"] = function()
 				return
 			end
 			lastStripHeight = stripHeight
-			tabStrip.Size = UDim2.new(1, 0, 0, stripHeight)
+			tabStrip.Size = UDim2.new(1, -4, 0, stripHeight)
 			for _, subtab in subtabOrder do
 				subtab.Body.Position = UDim2.fromOffset(0, stripHeight + 2)
 			end
 		end
+		syncTabboxLayout()
 		Theme.registerTextLayoutCallback(boxInner, syncTabboxLayout)
 
 		local function reflowHeaders()
@@ -7993,6 +8011,10 @@ __modules["Containers/Tabbox"] = function()
 				TextColor3 = "TextSecondary",
 			}) :: TextButton
 			Common.applyTextStroke(headerButton)
+			Theme.create("UIFlexItem", {
+				FlexMode = Enum.UIFlexMode.Fill,
+				Parent = headerButton,
+			})
 
 			local bottomSeam = Theme.create("Frame", {
 				Name = "Seam",
