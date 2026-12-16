@@ -2586,6 +2586,66 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		libReflow:Unload()
 	end)
 
+	test("aligns Tabbox and Groupbox geometry and crisp 1px Frame border thickness", function()
+		local function findChild(root: any, predicate: (any) -> boolean): any
+			for child in root._children do
+				if predicate(child) then
+					return child
+				end
+			end
+			return nil
+		end
+
+		local libAlign = loadDevoidBundle(env)
+		local winAlign = libAlign:CreateWindow({ Title = "AlignCheck" })
+		local tab = winAlign:AddTab("Combat", "combat")
+		local leftGroup = tab:AddLeftGroupbox("Targeting")
+		local rightTabbox = tab:AddRightTabbox("Filters")
+		local subTab = rightTabbox:AddTab("Priority")
+		rightTabbox:AddTab("Safety")
+
+		local groupPad = findChild(leftGroup.Container, function(c) return c.ClassName == "UIPadding" end)
+		local tabboxPad = findChild(rightTabbox.Container, function(c) return c.ClassName == "UIPadding" end)
+		local groupInner = findChild(leftGroup.Container, function(c) return c.Name == "BoxInner" end)
+		local tabboxInner = findChild(rightTabbox.Container, function(c) return c.Name == "BoxInner" end)
+
+		assertEqual(groupPad.PaddingLeft.Offset, 0, "Groupbox left padding should be 0")
+		assertEqual(groupPad.PaddingRight.Offset, 0, "Groupbox right padding should be 0")
+		assertEqual(tabboxPad.PaddingLeft.Offset, 0, "Tabbox left padding should be 0 to match Groupbox")
+		assertEqual(tabboxPad.PaddingRight.Offset, 0, "Tabbox right padding should be 0 to match Groupbox")
+		assertEqual(tabboxPad.PaddingBottom.Offset, 0, "Tabbox bottom padding should be 0 to match Groupbox")
+		assertEqual(tabboxPad.PaddingTop.Offset, groupPad.PaddingTop.Offset, "Tabbox top padding should align BoxInner with Groupbox")
+		assertEqual(tabboxInner.Size.X.Scale, 1, "Tabbox BoxInner should span full column width")
+		assertEqual(tabboxInner.Size.X.Offset, 0, "Tabbox BoxInner should have zero horizontal offset")
+
+		local outerStroke = findChild(rightTabbox.Container, function(c) return c.ClassName == "UIStroke" end)
+		local innerStroke = findChild(tabboxInner, function(c) return c.ClassName == "UIStroke" end)
+		assertNil(outerStroke, "Tabbox outer container must not use UIStroke")
+		assertNil(innerStroke, "Tabbox inner container must not use UIStroke")
+
+		local outerTop = findChild(tabboxInner, function(c) return c.Name == "OuterBorderTop" end)
+		local outerLeft = findChild(tabboxInner, function(c) return c.Name == "OuterBorderLeft" end)
+		local innerLeft = findChild(tabboxInner, function(c) return c.Name == "InnerBorderLeft" end)
+		local highlightBar = findChild(tabboxInner, function(c) return c.Name == "HighlightBar" end)
+		local tabStrip = findChild(tabboxInner, function(c) return c.Name == "TabStrip" end)
+
+		assertTrue(outerTop ~= nil and outerTop.Size.Y.Offset == 1, "Tabbox top outer border should be 1px Frame")
+		assertTrue(outerLeft ~= nil and outerLeft.Size.X.Offset == 1, "Tabbox left outer border should be 1px Frame")
+		assertTrue(innerLeft ~= nil and innerLeft.Size.X.Offset == 1, "Tabbox left inner border should be 1px Frame")
+		assertEqual(highlightBar.Position.X.Offset, 1, "Tabbox HighlightBar should sit inside 1px outer border")
+		assertEqual(highlightBar.Position.Y.Offset, 1, "Tabbox HighlightBar should sit directly below 1px top outer border")
+		assertEqual(highlightBar.Size.Y.Offset, 1, "Tabbox HighlightBar should be 1px thick to match 2px border stack")
+		assertEqual(tabStrip.Position.X.Offset, 2, "Tabbox TabStrip should inset past 2px left border")
+		assertEqual(tabStrip.Size.X.Offset, -4, "Tabbox TabStrip should clear 2px left and 2px right borders")
+		assertEqual(subTab.Body.Position.Y.Offset, 22, "Tabbox sub-tab Body should remain at stripHeight + 2")
+
+		assertTrue(libAlign:SetFontSizes({ Header = 20 }), "SetFontSizes Header = 20 should succeed")
+		assertEqual(tabboxPad.PaddingTop.Offset, groupPad.PaddingTop.Offset, "Tabbox top padding should stay aligned with Groupbox after Header resize")
+		assertEqual(tabboxPad.PaddingTop.Offset, 11, "Tabbox top padding should resize to 11px for Header = 20")
+
+		libAlign:Unload()
+	end)
+
 	test("supports full SearchConfig, custom search shortcut, TopHeader flex reflow, clear button, OnSearch, and dropdown filter options", function()
 		local function findDescendant(root: any, predicate: (any) -> boolean): any
 			if not root or not root._children then
