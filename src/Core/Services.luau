@@ -15,6 +15,8 @@ local delfileApi: any = delfile or deletefile
 local listfilesApi: any = listfiles
 local setclipboardApi: any = setclipboard or toclipboard
 local getgenvApi: any = getgenv
+local drawingApi: any = Drawing
+local drawingNewApi: any = if drawingApi ~= nil then drawingApi.new else nil
 local cryptApi: any = crypt
 local base64Lib: any = base64
 local nativeBase64Decode: any = (
@@ -379,6 +381,28 @@ function Services.copyToClipboard(text: string): boolean
 	end
 	local ok = pcall(setclipboardApi, text)
 	return ok
+end
+
+function Services.createDrawing(kind: string): any?
+	if drawingNewApi == nil then
+		return nil
+	end
+	local ok, drawingObject = pcall(drawingNewApi, kind)
+	if ok and drawingObject ~= nil then
+		return drawingObject
+	end
+	return nil
+end
+
+function Services.destroyDrawing(drawingObject: any)
+	if drawingObject == nil then
+		return
+	end
+	if type(drawingObject.Destroy) == "function" then
+		pcall(drawingObject.Destroy, drawingObject)
+	elseif type(drawingObject.Remove) == "function" then
+		pcall(drawingObject.Remove, drawingObject)
+	end
 end
 
 function Services.getGlobalEnv(): { [string]: any }?

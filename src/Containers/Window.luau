@@ -689,6 +689,21 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	}, {
 		BackgroundColor3 = "BgCanvas",
 	}) :: Frame
+
+	-- Keeps Roblox's cursor unlocked in first-person / LockCenter camera games while the UI is open.
+	local modalButton = Theme.create("TextButton", {
+		Name = "ModalUnlocker",
+		Size = UDim2.fromOffset(0, 0),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Text = "",
+		Active = false,
+		Selectable = false,
+		Visible = true,
+		Modal = false,
+		ZIndex = 0,
+		Parent = screenGui,
+	}) :: TextButton
 	Common.addStroke(mainFrame, "BorderSubtle", 1)
 	Theme.registerSurface(mainFrame, { BackgroundTransparency = "WindowTransparency" })
 	local _, mainSpecularGradient = Common.addSpecularTopLine(mainFrame, "AccentPrimary", Registry.zLayers.StickyHeader + 2)
@@ -1694,6 +1709,160 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		end)
 	end
 
+	local cursorState = {
+		enabled = config.CustomCursor ~= false,
+		active = false,
+		hasSavedMouseIcon = false,
+		savedMouseIconEnabled = true,
+		cachedAccentColor = nil :: Color3?,
+		cachedBgCanvas = nil :: Color3?,
+		cachedOutlineColor = nil :: Color3?,
+		lastMouseX = -1,
+		lastMouseY = -1,
+		fill = nil :: any,
+		outline = nil :: any,
+		connection = nil :: RBXScriptConnection?,
+	}
+
+	local function ensureCursorDrawings(): boolean
+		if cursorState.fill ~= nil and cursorState.outline ~= nil then
+			return true
+		end
+		local fill = Services.createDrawing("Triangle")
+		if fill == nil then
+			return false
+		end
+		local outline = Services.createDrawing("Triangle")
+		if outline == nil then
+			Services.destroyDrawing(fill)
+			return false
+		end
+
+		fill.Thickness = 1
+		fill.Filled = true
+		fill.Transparency = 1
+		fill.ZIndex = 1000
+		fill.Visible = false
+
+		outline.Thickness = 1
+		outline.Filled = false
+		outline.Transparency = 1
+		outline.ZIndex = 1001
+		outline.Visible = false
+
+		cursorState.fill = fill
+		cursorState.outline = outline
+		return true
+	end
+
+	local function updateCursorFrame()
+		if not cursorState.active or Registry.isUnloaded or screenGui.Parent == nil then
+			return
+		end
+		local userInput = Services.UserInputService
+		if userInput.MouseIconEnabled then
+			userInput.MouseIconEnabled = false
+		end
+
+		local fill = cursorState.fill
+		local outline = cursorState.outline
+		local accentColor = Theme.Current.AccentPrimary
+		if cursorState.cachedAccentColor ~= accentColor then
+			cursorState.cachedAccentColor = accentColor
+			fill.Color = accentColor
+		end
+		local bgCanvas = Theme.Current.BgCanvas
+		if cursorState.cachedBgCanvas ~= bgCanvas or cursorState.cachedOutlineColor == nil then
+			cursorState.cachedBgCanvas = bgCanvas
+			local outlineColor = Theme.getColor("BorderOuter")
+			cursorState.cachedOutlineColor = outlineColor
+			outline.Color = outlineColor
+		end
+
+		local mousePos = userInput:GetMouseLocation()
+		local mouseX = mousePos.X
+		local mouseY = mousePos.Y
+		if cursorState.lastMouseX ~= mouseX or cursorState.lastMouseY ~= mouseY or not fill.Visible then
+			cursorState.lastMouseX = mouseX
+			cursorState.lastMouseY = mouseY
+			local pointA = Vector2.new(mouseX, mouseY)
+			local pointB = Vector2.new(mouseX + 16, mouseY + 6)
+			local pointC = Vector2.new(mouseX + 6, mouseY + 16)
+			fill.PointA = pointA
+			fill.PointB = pointB
+			fill.PointC = pointC
+			outline.PointA = pointA
+			outline.PointB = pointB
+			outline.PointC = pointC
+		end
+		if not fill.Visible then
+			fill.Visible = true
+		end
+		if not outline.Visible then
+			outline.Visible = true
+		end
+	end
+
+	local function stopCursorLoop()
+		cursorState.active = false
+		cursorState.lastMouseX = -1
+		cursorState.lastMouseY = -1
+		if cursorState.connection ~= nil then
+			cursorState.connection:Disconnect()
+			cursorState.connection = nil
+		end
+		if cursorState.fill ~= nil then
+			cursorState.fill.Visible = false
+		end
+		if cursorState.outline ~= nil then
+			cursorState.outline.Visible = false
+		end
+	end
+
+	local function syncMouseAndCursor(isOpen: boolean)
+		modalButton.Modal = isOpen
+
+		if not isOpen then
+			stopCursorLoop()
+			if cursorState.hasSavedMouseIcon then
+				Services.UserInputService.MouseIconEnabled = cursorState.savedMouseIconEnabled
+				cursorState.hasSavedMouseIcon = false
+			end
+			return
+		end
+
+		if not cursorState.hasSavedMouseIcon then
+			cursorState.savedMouseIconEnabled = Services.UserInputService.MouseIconEnabled == true
+			cursorState.hasSavedMouseIcon = true
+		end
+
+		if cursorState.enabled and ensureCursorDrawings() then
+			cursorState.active = true
+			if cursorState.connection == nil then
+				cursorState.connection = Services.RunService.RenderStepped:Connect(updateCursorFrame)
+			end
+			updateCursorFrame()
+		else
+			stopCursorLoop()
+			Services.UserInputService.MouseIconEnabled = true
+		end
+	end
+
+	table.insert(Registry.unloadCallbacks, function()
+		syncMouseAndCursor(false)
+		Services.destroyDrawing(cursorState.fill)
+		Services.destroyDrawing(cursorState.outline)
+		cursorState.fill = nil
+		cursorState.outline = nil
+	end)
+
+	function windowObject:SetCustomCursor(enabled: boolean)
+		cursorState.enabled = enabled == true
+		if windowObject.IsOpen then
+			syncMouseAndCursor(true)
+		end
+	end
+
 	function windowObject:SetVisible(visible: boolean)
 		local nextOpen = visible == true
 		windowObject.IsOpen = nextOpen
@@ -1702,6 +1871,7 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		Registry.cancelTween(showcase.animDrive)
 		Hud.syncKeybindVisibility()
 		syncBlurEffect()
+		syncMouseAndCursor(nextOpen)
 
 		if nextOpen then
 			if isBackdropDimEnabled then

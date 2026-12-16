@@ -88,6 +88,7 @@ export type WindowConfig = {
 	TextScale: number?,
 	TextSizes: TextSizeConfig?,
 	FlipAnimation: boolean?,
+	CustomCursor: boolean?,
 	MaxNotifications: number?,
 	NotificationPosition: NotificationPosition?,
 }
@@ -105,6 +106,10 @@ export type KeybindListConfig = {
 	ShowMode: boolean?,
 	TextSize: number?,
 	FontRole: FontRole?,
+	KeycapTextSize: number?,
+	ModeTextSize: number?,
+	KeycapFontRole: FontRole?,
+	ModeFontRole: FontRole?,
 	HeaderTextSize: number?,
 	HeaderAlignment: Enum.TextXAlignment?,
 	CenterHeader: boolean?,
