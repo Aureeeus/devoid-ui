@@ -2785,6 +2785,35 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertTrue(filterBox ~= nil, "Dropdown FilterPlaceholder should apply to popover filter box")
 		assertEqual(filterBox.TextSize, 15, "Dropdown FilterTextSize should apply (15)")
 
+		-- Verify custom FilterHeight, MenuWidth, and Searchable = false on > 6 items
+		local sizedFilterDrop = groupB:AddDropdown("SizedFilterDrop", {
+			Text = "Sized Filter",
+			Values = { "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta" },
+			Searchable = true,
+			FilterHeight = 32,
+			MenuWidth = 280,
+		})
+		local sizedTrigger = findDescendant(sizedFilterDrop.Container, function(inst) return inst.ClassName == "TextButton" end)
+		sizedTrigger.MouseButton1Click:Fire()
+		local overlayLayer = findDescendant(winSearch.MainFrame.Parent, function(inst) return inst.Name == "OverlayLayer" end)
+		local sizedScroll = findDescendant(overlayLayer, function(inst) return inst.ClassName == "ScrollingFrame" and not inst.Destroyed end)
+		local sizedMenu = sizedScroll.Parent.Parent
+		local sizedFilterOuter = findDescendant(sizedMenu, function(inst) return inst.ClassName == "TextBox" end).Parent.Parent
+		assertEqual(sizedMenu.Size.X.Offset, 280, "MenuWidth should set dropdown popover width to 280px")
+		assertEqual(sizedFilterOuter.Size.Y.Offset, 32, "FilterHeight should set dropdown filter box height to 32px")
+
+		local noFilterDrop = groupB:AddDropdown("NoFilterLongDrop", {
+			Text = "No Filter Long",
+			Values = { "1", "2", "3", "4", "5", "6", "7", "8" },
+			Searchable = false,
+		})
+		local noFilterTrigger = findDescendant(noFilterDrop.Container, function(inst) return inst.ClassName == "TextButton" end)
+		noFilterTrigger.MouseButton1Click:Fire()
+		local noFilterScroll = findDescendant(overlayLayer, function(inst) return inst.ClassName == "ScrollingFrame" and not inst.Destroyed end)
+		local noFilterMenu = noFilterScroll.Parent.Parent
+		local suppressedFilter = findDescendant(noFilterMenu, function(inst) return inst.ClassName == "TextBox" end)
+		assertNil(suppressedFilter, "Searchable = false should suppress filter box even when > 6 items")
+
 		libSearch:Unload()
 	end)
 
