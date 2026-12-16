@@ -678,10 +678,12 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		Parent = screenGui,
 	}) :: Frame
 
+	-- Sink pointer input over the window so CameraModule and scripts receive gameProcessed = true on right-click hold.
 	local mainFrame = Theme.create("Frame", {
 		Name = "MainWindow",
 		Position = initialPos,
 		Size = UDim2.fromOffset(currentWindowSize.X, currentWindowSize.Y),
+		Active = true,
 		ClipsDescendants = true,
 		Visible = false,
 		ZIndex = Registry.zLayers.Base,

@@ -108,6 +108,8 @@ function Overlay.registerPopover(
 	anchorButton: Enum.UserInputType?
 )
 	Overlay.closeActivePopover(container)
+	-- Sink pointer clicks and holds on popovers that extend outside MainWindow bounds.
+	container.Active = true
 	Registry.activePopover = {
 		container = container,
 		anchor = anchor,
