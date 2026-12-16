@@ -2417,9 +2417,14 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 			return
 		end
 
+		local customMenuWidth: number? = if type(config.MenuWidth) == "number" and config.MenuWidth == config.MenuWidth
+			then math.clamp(math.round(config.MenuWidth), 96, 600)
+			else nil
+		local resolvedMenuWidth = customMenuWidth or math.max(150, dropdownOuter.AbsoluteSize.X)
+
 		local listOuter, listInner = Common.createLinoriaBox(
 			overlayLayer,
-			UDim2.fromOffset(math.max(150, dropdownOuter.AbsoluteSize.X), 0),
+			UDim2.fromOffset(resolvedMenuWidth, 0),
 			nil,
 			"BgElevated",
 			Registry.zLayers.Popover,
@@ -2439,9 +2444,14 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 
 		local searchBox: TextBox? = nil
 		local filterHeight = 0
-		if config.Searchable or #dropdownObject.Values > 6 then
+		local showFilter = config.Searchable == true or (config.Searchable ~= false and #dropdownObject.Values > 6)
+		if showFilter then
 			local filterTextSize = Theme.getScaledTextSize(11, nil, config.FilterTextSize)
-			filterHeight = Common.computeLineHeight(filterTextSize, 9, 20)
+			if type(config.FilterHeight) == "number" and config.FilterHeight == config.FilterHeight then
+				filterHeight = math.clamp(math.round(config.FilterHeight), 16, 48)
+			else
+				filterHeight = Common.computeLineHeight(filterTextSize, 9, 20)
+			end
 			local filterOuter, filterInner = Common.createLinoriaBox(
 				listInner,
 				UDim2.new(1, 0, 0, filterHeight),
@@ -2469,7 +2479,7 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 				PlaceholderColor3 = "TextMuted",
 			}) :: TextBox
 			if config.FilterTextSize ~= nil then
-				Theme.setInstanceTextSize(searchBox :: TextBox, config.FilterTextSize)
+				Theme.setInstanceTextSize(searchBox :: TextBox, config.FilterTextSize, true)
 			end
 		end
 
@@ -2677,7 +2687,7 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 			local scrollHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
 			scroll.Size = UDim2.new(1, 0, 0, scrollHeight)
 			local estimatedListHeight = scrollHeight + (if searchBox then (filterHeight + 2) else 2)
-			Overlay.placeBelowAnchor(listOuter, dropdownOuter, 0, estimatedListHeight)
+			Overlay.placeBelowAnchor(listOuter, dropdownOuter, if customMenuWidth ~= nil then nil else 0, estimatedListHeight)
 		end
 
 		if searchBox then

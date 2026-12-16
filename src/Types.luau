@@ -166,6 +166,8 @@ export type DropdownConfig = {
 	Searchable: boolean?,
 	FilterPlaceholder: string?,
 	FilterTextSize: number?,
+	FilterHeight: number?,
+	MenuWidth: number?,
 	MaxVisibleItems: number?,
 	SpecialType: ("Player" | "Team")?,
 	ExcludeLocalPlayer: boolean?,

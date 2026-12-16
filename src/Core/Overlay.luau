@@ -131,7 +131,7 @@ function Overlay.placeBelowAnchor(popover: GuiObject, anchor: GuiObject, widthOf
 	local relativeX = anchorPos.X - layerPos.X
 	local relativeY = anchorPos.Y - layerPos.Y
 
-	local targetWidth = popoverSize.X
+	local targetWidth = math.max(popoverSize.X, popover.Size.X.Offset)
 	if widthOffset then
 		targetWidth = math.max(anchorSize.X + widthOffset, 150)
 	end
