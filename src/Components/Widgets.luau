@@ -2287,9 +2287,11 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 	end
 
 	local activeListOuter: Frame? = nil
+	local refreshOpenMenu: (() -> ())? = nil
 	local function closeMenu()
 		local menuToClose = activeListOuter
 		activeListOuter = nil
+		refreshOpenMenu = nil
 		if menuToClose then
 			Theme.unbindSubtree(menuToClose)
 			if menuToClose.Parent ~= nil then
@@ -2301,10 +2303,6 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 	end
 
 	function dropdownObject:SetValues(newValues: { string })
-		if activeListOuter ~= nil then
-			Overlay.unregisterPopover(activeListOuter)
-			closeMenu()
-		end
 		dropdownObject.Values = table.clone(newValues)
 		local valueChanged = false
 		if isMulti then
@@ -2328,6 +2326,10 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 		refreshSummary()
 		if valueChanged then
 			Registry.notifyDependents(dropdownObject)
+		end
+		-- Refresh open popovers in-place so PlayerAdded/PlayerRemoving events never yank the menu shut mid-interaction.
+		if activeListOuter ~= nil and refreshOpenMenu ~= nil then
+			refreshOpenMenu()
 		end
 	end
 
@@ -2433,7 +2435,7 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 		activeListOuter = listOuter
 		Overlay.tween(chevron, 0.12, { Rotation = 180 })
 		Common.tweenBorderToken(dropdownStroke, "Color", "AccentPrimary")
-		Overlay.registerPopover(listOuter, closeMenu)
+		Overlay.registerPopover(listOuter, closeMenu, trigger)
 
 		local searchBox: TextBox? = nil
 		local filterHeight = 0
@@ -2521,84 +2523,6 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 			end
 		end
 
-		local function syncOptionVisuals()
-			for _, item in itemRows do
-				renderOptionRow(item)
-			end
-		end
-
-		-- Allocate option rows once per popover open; search toggles Visible without GC churn.
-		for orderIndex, itemName in dropdownObject.Values do
-			local lowerName = string.lower(itemName)
-			local optionButton = Theme.create("TextButton", {
-				LayoutOrder = orderIndex,
-				Size = UDim2.new(1, 0, 0, optionHeight),
-				AutoButtonColor = false,
-				Text = Common.formatText(itemName),
-				TextSize = 12,
-				FontFace = Theme.Fonts.Primary,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
-				ZIndex = Registry.zLayers.Popover + 3,
-				Parent = scroll,
-			}) :: TextButton
-			Common.applyTextStroke(optionButton)
-			Common.addPadding(optionButton, 0, 6, 0, if isMulti then 20 else 8)
-			applyOptionalTypography({ optionButton }, activeTextSize, activeFontRole)
-
-			local checkInner: Frame? = nil
-			local checkStroke: UIStroke? = nil
-			if isMulti then
-				local _, innerBox, _, innerStroke = Common.createLinoriaBox(
-					optionButton,
-					UDim2.fromOffset(10, 10),
-					UDim2.new(0, -15, 0.5, -5),
-					"BgElevated",
-					Registry.zLayers.Popover + 4,
-					false,
-					false,
-					0
-				)
-				checkInner = innerBox
-				checkStroke = innerStroke
-			end
-
-			local itemEntry: DropdownOptionRow = {
-				name = itemName,
-				lowerName = lowerName,
-				tokens = Common.tokenizeWords(lowerName),
-				baseOrder = orderIndex,
-				button = optionButton,
-				checkInner = checkInner,
-				checkStroke = checkStroke,
-			}
-
-			optionButton.MouseEnter:Connect(function()
-				optionButton.BackgroundTransparency = 0.25
-				Theme.register(optionButton, { BackgroundColor3 = "BgHover" })
-			end)
-			optionButton.MouseLeave:Connect(function()
-				renderOptionRow(itemEntry)
-			end)
-
-			optionButton.MouseButton1Click:Connect(function()
-				if isMulti then
-					dropdownObject:ToggleValue(itemName)
-					renderOptionRow(itemEntry)
-				else
-					if config.AllowNull and dropdownObject.Value == itemName then
-						dropdownObject:SetValue(nil)
-					else
-						dropdownObject:SetValue(itemName)
-					end
-					Overlay.unregisterPopover(listOuter)
-					closeMenu()
-				end
-			end)
-
-			table.insert(itemRows, itemEntry)
-		end
-
 		local noMatchesLabel = Theme.create("TextLabel", {
 			Name = "EmptySearchState",
 			LayoutOrder = 100000000,
@@ -2615,51 +2539,166 @@ function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: 
 			TextColor3 = "TextMuted",
 		}) :: TextLabel
 
+		local lastFilterQuery = ""
+		local function applyFilterQuery(query: string)
+			if query == "" then
+				for _, item in itemRows do
+					if not item.button.Visible then
+						item.button.Visible = true
+					end
+					if item.button.LayoutOrder ~= item.baseOrder then
+						item.button.LayoutOrder = item.baseOrder
+					end
+				end
+				noMatchesLabel.Visible = #itemRows == 0
+				return
+			end
+
+			local visibleCount = 0
+			for _, item in itemRows do
+				local matchScore = Common.scoreSearchMatch(query, item.lowerName, item.tokens)
+				local isMatched = matchScore ~= nil
+				if item.button.Visible ~= isMatched then
+					item.button.Visible = isMatched
+				end
+				if isMatched and matchScore ~= nil then
+					local rankedOrder = math.round(matchScore * 1000) * 10000 + item.baseOrder
+					if item.button.LayoutOrder ~= rankedOrder then
+						item.button.LayoutOrder = rankedOrder
+					end
+					visibleCount += 1
+				end
+			end
+			noMatchesLabel.Visible = visibleCount == 0
+		end
+
+		local function syncOptionRows()
+			-- Diff by option name so PlayerAdded/PlayerRemoving only allocates or destroys changed rows.
+			local reusableByName: { [string]: DropdownOptionRow } = {}
+			for _, oldItem in itemRows do
+				if reusableByName[oldItem.name] == nil then
+					reusableByName[oldItem.name] = oldItem
+				else
+					Theme.unbindSubtree(oldItem.button)
+					oldItem.button:Destroy()
+				end
+			end
+			table.clear(itemRows)
+
+			for orderIndex, itemName in dropdownObject.Values do
+				local existingEntry = reusableByName[itemName]
+				if existingEntry ~= nil then
+					reusableByName[itemName] = nil
+					existingEntry.baseOrder = orderIndex
+					existingEntry.button.LayoutOrder = orderIndex
+					renderOptionRow(existingEntry)
+					table.insert(itemRows, existingEntry)
+					continue
+				end
+
+				local lowerName = string.lower(itemName)
+				local optionButton = Theme.create("TextButton", {
+					LayoutOrder = orderIndex,
+					Size = UDim2.new(1, 0, 0, optionHeight),
+					AutoButtonColor = false,
+					Text = Common.formatText(itemName),
+					TextSize = 12,
+					FontFace = Theme.Fonts.Primary,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					ZIndex = Registry.zLayers.Popover + 3,
+					Parent = scroll,
+				}) :: TextButton
+				Common.applyTextStroke(optionButton)
+				Common.addPadding(optionButton, 0, 6, 0, if isMulti then 20 else 8)
+				applyOptionalTypography({ optionButton }, activeTextSize, activeFontRole)
+
+				local checkInner: Frame? = nil
+				local checkStroke: UIStroke? = nil
+				if isMulti then
+					local _, innerBox, _, innerStroke = Common.createLinoriaBox(
+						optionButton,
+						UDim2.fromOffset(10, 10),
+						UDim2.new(0, -15, 0.5, -5),
+						"BgElevated",
+						Registry.zLayers.Popover + 4,
+						false,
+						false,
+						0
+					)
+					checkInner = innerBox
+					checkStroke = innerStroke
+				end
+
+				local itemEntry: DropdownOptionRow = {
+					name = itemName,
+					lowerName = lowerName,
+					tokens = Common.tokenizeWords(lowerName),
+					baseOrder = orderIndex,
+					button = optionButton,
+					checkInner = checkInner,
+					checkStroke = checkStroke,
+				}
+
+				optionButton.MouseEnter:Connect(function()
+					optionButton.BackgroundTransparency = 0.25
+					Theme.register(optionButton, { BackgroundColor3 = "BgHover" })
+				end)
+				optionButton.MouseLeave:Connect(function()
+					renderOptionRow(itemEntry)
+				end)
+
+				optionButton.MouseButton1Click:Connect(function()
+					if isMulti then
+						dropdownObject:ToggleValue(itemName)
+						renderOptionRow(itemEntry)
+					else
+						if config.AllowNull and dropdownObject.Value == itemName then
+							dropdownObject:SetValue(nil)
+						else
+							dropdownObject:SetValue(itemName)
+						end
+						Overlay.unregisterPopover(listOuter)
+						closeMenu()
+					end
+				end)
+
+				renderOptionRow(itemEntry)
+				table.insert(itemRows, itemEntry)
+			end
+
+			for _, staleItem in reusableByName do
+				Theme.unbindSubtree(staleItem.button)
+				staleItem.button:Destroy()
+			end
+		end
+
+		local function syncMenuGeometry()
+			local scrollHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
+			scroll.Size = UDim2.new(1, 0, 0, scrollHeight)
+			local estimatedListHeight = scrollHeight + (if searchBox then (filterHeight + 2) else 2)
+			Overlay.placeBelowAnchor(listOuter, dropdownOuter, 0, estimatedListHeight)
+		end
+
 		if searchBox then
-			local lastFilterQuery = ""
 			searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 				local query = string.lower((string.gsub(searchBox.Text, "^%s*(.-)%s*$", "%1")))
 				if query == lastFilterQuery then
 					return
 				end
 				lastFilterQuery = query
-
-				if query == "" then
-					for _, item in itemRows do
-						if not item.button.Visible then
-							item.button.Visible = true
-						end
-						if item.button.LayoutOrder ~= item.baseOrder then
-							item.button.LayoutOrder = item.baseOrder
-						end
-					end
-					noMatchesLabel.Visible = #itemRows == 0
-					return
-				end
-
-				local visibleCount = 0
-				for _, item in itemRows do
-					local matchScore = Common.scoreSearchMatch(query, item.lowerName, item.tokens)
-					local isMatched = matchScore ~= nil
-					if item.button.Visible ~= isMatched then
-						item.button.Visible = isMatched
-					end
-					if isMatched and matchScore ~= nil then
-						local rankedOrder = math.round(matchScore * 1000) * 10000 + item.baseOrder
-						if item.button.LayoutOrder ~= rankedOrder then
-							item.button.LayoutOrder = rankedOrder
-						end
-						visibleCount += 1
-					end
-				end
-				noMatchesLabel.Visible = visibleCount == 0
+				applyFilterQuery(query)
 			end)
 		end
 
-		syncOptionVisuals()
-		local estimatedListHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
-			+ (if searchBox then (filterHeight + 2) else 2)
-		Overlay.placeBelowAnchor(listOuter, dropdownOuter, 0, estimatedListHeight)
+		refreshOpenMenu = function()
+			syncOptionRows()
+			applyFilterQuery(lastFilterQuery)
+			syncMenuGeometry()
+		end
+
+		syncOptionRows()
+		syncMenuGeometry()
 		Overlay.animatePopoverIn(listOuter)
 	end)
 

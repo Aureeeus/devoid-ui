@@ -101,10 +101,11 @@ function Overlay.closeActivePopover(exceptContainer: GuiObject?)
 	active.close()
 end
 
-function Overlay.registerPopover(container: GuiObject, closeFn: () -> ())
+function Overlay.registerPopover(container: GuiObject, closeFn: () -> (), anchor: GuiObject?)
 	Overlay.closeActivePopover(container)
 	Registry.activePopover = {
 		container = container,
+		anchor = anchor,
 		close = closeFn,
 	}
 end
@@ -206,6 +207,12 @@ local function isSearchModifierActive(modifierKey: Enum.KeyCode?): boolean
 		return inputService:IsKeyDown(Enum.KeyCode.LeftAlt) or inputService:IsKeyDown(Enum.KeyCode.RightAlt)
 	end
 	return inputService:IsKeyDown(modifierKey)
+end
+
+local function isPointInsideGui(point: Vector2 | Vector3, gui: GuiObject): boolean
+	local pos = gui.AbsolutePosition
+	local size = gui.AbsoluteSize
+	return point.X >= pos.X and point.X <= pos.X + size.X and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
 end
 
 function Overlay.init(screenGui: ScreenGui)
@@ -326,13 +333,13 @@ function Overlay.init(screenGui: ScreenGui)
 		then
 			local active = Registry.activePopover
 			if active and active.container.Parent ~= nil and active.container.Visible then
-				-- input.Position shares the exact GuiInset-relative coordinate space as AbsolutePosition.
-				local mousePos = input.Position
-				local pos = active.container.AbsolutePosition
-				local size = active.container.AbsoluteSize
-				local insideX = mousePos.X >= pos.X and mousePos.X <= pos.X + size.X
-				local insideY = mousePos.Y >= pos.Y and mousePos.Y <= pos.Y + size.Y
-				if not (insideX and insideY) then
+				-- Skip closing on MouseButton1 press over the anchor trigger so its click handler toggles cleanly.
+				local insideContainer = isPointInsideGui(input.Position, active.container)
+				local insideTriggerAnchor = input.UserInputType == Enum.UserInputType.MouseButton1
+					and active.anchor ~= nil
+					and active.anchor.Parent ~= nil
+					and isPointInsideGui(input.Position, active.anchor)
+				if not insideContainer and not insideTriggerAnchor then
 					Overlay.closeActivePopover()
 				end
 			end
