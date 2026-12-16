@@ -4872,6 +4872,102 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		serviceInstances.UserInputService.GetMouseLocation = prevGetMouseLocation
 		serviceInstances.UserInputService.MouseIconEnabled = prevMouseIconEnabled
 	end)
+
+	test("closes ColorPicker popup when interacting with KeyPicker and supports anchor toggle-close on ColorPicker and KeyPicker", function()
+		local function findDescendantLocal(root: any, predicate: (any) -> boolean): any
+			if not root or not root._children then
+				return nil
+			end
+			for child in root._children do
+				if predicate(child) then
+					return child
+				end
+				local nested = findDescendantLocal(child, predicate)
+				if nested then
+					return nested
+				end
+			end
+			return nil
+		end
+
+		local libPop = loadDevoidBundle(env)
+		local winPop = libPop:CreateWindow({ Title = "PopoverCheck", AutoShow = true, FlipAnimation = false })
+		local tabPop = winPop:AddTab("Visuals", "visuals")
+		local grpPop = tabPop:AddLeftGroupbox("ESP")
+		local togPop = grpPop:AddToggle("EspTog", { Text = "Box ESP", Default = true })
+		local cp = togPop:AddColorPicker("EspColor", { Title = "Box Color", Default = env.Color3.fromRGB(255, 100, 100) })
+		togPop:AddKeyPicker("EspKey", { Default = "V", Mode = "Toggle" })
+
+		local overlayLayer = findDescendantLocal(winPop.MainFrame.Parent, function(c) return c.Name == "OverlayLayer" end)
+		local swatchWrap = findDescendantLocal(togPop.Container, function(c) return c.Name == "ColorPicker_EspColor" end)
+		local swatchBtn = findDescendantLocal(swatchWrap, function(c) return c.ClassName == "TextButton" end)
+		local keyWrap = findDescendantLocal(togPop.Container, function(c) return c.Name == "KeyPicker_EspKey" end)
+		local keyBtn = findDescendantLocal(keyWrap, function(c) return c.ClassName == "TextButton" end)
+
+		local function findActiveColorPickerPopover()
+			return findDescendantLocal(overlayLayer, function(c)
+				return c.ClassName == "Frame" and not c.Destroyed and findDescendantLocal(c, function(inner) return inner.Name == "HighlightBar" end) ~= nil
+			end)
+		end
+
+		-- 1. ColorPicker open -> left-clicking KeyPicker closes ColorPicker popup
+		swatchBtn.MouseButton1Click:Fire()
+		local pickerPopup1 = findActiveColorPickerPopover()
+		assertTrue(pickerPopup1 ~= nil, "Clicking ColorPicker swatch should open picker popup")
+
+		keyBtn.MouseButton1Click:Fire()
+		assertTrue(pickerPopup1.Destroyed, "Clicking KeyPicker must close an already-open ColorPicker popup")
+		assertEqual(keyBtn.Text, "...", "KeyPicker should enter listening mode after closing ColorPicker")
+		-- Cancel listening via Escape
+		serviceInstances.UserInputService.InputBegan:Fire({ KeyCode = env.Enum.KeyCode.Escape }, false)
+
+		-- 2. ColorPicker open -> right-clicking KeyPicker (mode menu) closes ColorPicker popup
+		swatchBtn.MouseButton1Click:Fire()
+		local pickerPopup2 = findActiveColorPickerPopover()
+		assertTrue(pickerPopup2 ~= nil, "ColorPicker popup should re-open cleanly")
+		keyBtn.MouseButton2Click:Fire()
+		assertTrue(pickerPopup2.Destroyed, "Right-clicking KeyPicker must close an already-open ColorPicker popup")
+
+		local modePopup = findDescendantLocal(overlayLayer, function(c)
+			return c.ClassName == "Frame" and not c.Destroyed and findDescendantLocal(c, function(inner) return inner.ClassName == "TextButton" and inner.Text == "toggle" end) ~= nil
+		end)
+		assertTrue(modePopup ~= nil, "Right-clicking KeyPicker should open KeyPicker mode menu")
+
+		-- Re-right-clicking KeyPicker (InputBegan + MouseButton2Click) toggles mode menu closed cleanly
+		modePopup.AbsolutePosition = { X = 0, Y = 50 }
+		modePopup.AbsoluteSize = { X = 76, Y = 60 }
+		serviceInstances.UserInputService.InputBegan:Fire({
+			UserInputType = env.Enum.UserInputType.MouseButton2,
+			Position = { X = 10, Y = 10 },
+		}, true)
+		assertFalse(modePopup.Destroyed, "MouseButton2 down on KeyPicker anchor should wait for click toggle")
+		keyBtn.MouseButton2Click:Fire()
+		assertTrue(modePopup.Destroyed, "Re-right-clicking KeyPicker should toggle mode menu closed")
+
+		-- 3. Re-clicking ColorPicker swatch (InputBegan + MouseButton1Click) toggles ColorPicker closed cleanly
+		swatchBtn.MouseButton1Click:Fire()
+		local pickerPopup3 = findActiveColorPickerPopover()
+		assertTrue(pickerPopup3 ~= nil, "ColorPicker should open on swatch click")
+		pickerPopup3.AbsolutePosition = { X = 0, Y = 50 }
+		pickerPopup3.AbsoluteSize = { X = 230, Y = 260 }
+		serviceInstances.UserInputService.InputBegan:Fire({
+			UserInputType = env.Enum.UserInputType.MouseButton1,
+			Position = { X = 10, Y = 10 },
+		}, true)
+		assertFalse(pickerPopup3.Destroyed, "MouseButton1 down on ColorPicker swatch should wait for click toggle")
+		swatchBtn.MouseButton1Click:Fire()
+		assertTrue(pickerPopup3.Destroyed, "Re-clicking ColorPicker swatch should toggle popup closed")
+		assertNil(findActiveColorPickerPopover(), "Closed ColorPicker popup must not immediately re-open")
+
+		-- 4. ColorPicker:SetVisible(false) closes any open ColorPicker popup
+		swatchBtn.MouseButton1Click:Fire()
+		local pickerPopup4 = findActiveColorPickerPopover()
+		assertTrue(pickerPopup4 ~= nil, "ColorPicker should open before SetVisible(false)")
+		cp:SetVisible(false)
+		assertTrue(pickerPopup4.Destroyed, "ColorPicker:SetVisible(false) must close its open popup")
+
+		libPop:Unload()
+	end)
 end)
 
 describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
