@@ -484,6 +484,7 @@ __modules["Core/Registry"] = function()
 	export type ActivePopover = {
 		container: GuiObject,
 		anchor: GuiObject?,
+		anchorButton: Enum.UserInputType?,
 		close: () -> (),
 	}
 
@@ -2600,11 +2601,17 @@ __modules["Core/Overlay"] = function()
 		active.close()
 	end
 
-	function Overlay.registerPopover(container: GuiObject, closeFn: () -> (), anchor: GuiObject?)
+	function Overlay.registerPopover(
+		container: GuiObject,
+		closeFn: () -> (),
+		anchor: GuiObject?,
+		anchorButton: Enum.UserInputType?
+	)
 		Overlay.closeActivePopover(container)
 		Registry.activePopover = {
 			container = container,
 			anchor = anchor,
+			anchorButton = anchorButton,
 			close = closeFn,
 		}
 	end
@@ -2832,9 +2839,10 @@ __modules["Core/Overlay"] = function()
 			then
 				local active = Registry.activePopover
 				if active and active.container.Parent ~= nil and active.container.Visible then
-					-- Skip closing on MouseButton1 press over the anchor trigger so its click handler toggles cleanly.
+					-- Skip closing on matching MouseButton press over the anchor trigger so its click handler toggles cleanly.
 					local insideContainer = isPointInsideGui(input.Position, active.container)
-					local insideTriggerAnchor = input.UserInputType == Enum.UserInputType.MouseButton1
+					local matchesAnchorButton = active.anchorButton == nil or input.UserInputType == active.anchorButton
+					local insideTriggerAnchor = matchesAnchorButton
 						and active.anchor ~= nil
 						and active.anchor.Parent ~= nil
 						and isPointInsideGui(input.Position, active.anchor)
@@ -4950,6 +4958,29 @@ __modules["Components/Widgets"] = function()
 
 	local Widgets = {}
 
+	local function destroyPopoverFrame(frame: Frame?)
+		if frame ~= nil then
+			Theme.unbindSubtree(frame)
+			if frame.Parent ~= nil then
+				frame:Destroy()
+			end
+		end
+	end
+
+	local function dismissRegisteredPopover(popover: Frame?, closeFn: (() -> ())?)
+		if popover ~= nil and closeFn ~= nil then
+			Overlay.unregisterPopover(popover)
+			closeFn()
+		end
+	end
+
+	local function cancelActiveKeyPickerListener()
+		if Registry.listeningKeyPicker ~= nil and Registry.listeningKeyPicker.cancel then
+			Registry.listeningKeyPicker.cancel()
+			Registry.listeningKeyPicker = nil
+		end
+	end
+
 	export type WidgetContext = {
 		library: any,
 		tab: any,
@@ -5294,8 +5325,14 @@ __modules["Components/Widgets"] = function()
 			keyEntry.onInputBegan()
 		end
 
+		local activeModeOuter: Frame? = nil
+		local closeActiveModeMenu: (() -> ())? = nil
+
 		function keyPicker:SetVisible(visible: boolean)
-			Common.setRowVisible(pickOuter, visible)
+			local shouldShow = Common.setRowVisible(pickOuter, visible)
+			if not shouldShow then
+				dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
+			end
 		end
 
 		function keyPicker:SetTextSize(size: number?): boolean
@@ -5307,6 +5344,13 @@ __modules["Components/Widgets"] = function()
 		end
 
 		local function openModePopover()
+			if activeModeOuter ~= nil then
+				dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
+				return
+			end
+
+			cancelActiveKeyPickerListener()
+
 			local overlayLayer = Registry.overlayLayer
 			if not overlayLayer then
 				return
@@ -5328,13 +5372,16 @@ __modules["Components/Widgets"] = function()
 			Common.addListLayout(modeInner, 1)
 
 			local function closePopover()
-				Theme.unbindSubtree(modeOuter)
-				if modeOuter.Parent ~= nil then
-					modeOuter:Destroy()
+				if activeModeOuter == modeOuter then
+					activeModeOuter = nil
+					closeActiveModeMenu = nil
 				end
+				destroyPopoverFrame(modeOuter)
 			end
 
-			Overlay.registerPopover(modeOuter, closePopover)
+			activeModeOuter = modeOuter
+			closeActiveModeMenu = closePopover
+			Overlay.registerPopover(modeOuter, closePopover, pickButton, Enum.UserInputType.MouseButton2)
 
 			local modeOptionHeight = Common.computeLineHeight(Theme.getScaledTextSize(11), 7, 18)
 			for _, modeName in allowedModes do
@@ -5358,8 +5405,7 @@ __modules["Components/Widgets"] = function()
 
 				optionButton.MouseButton1Click:Connect(function()
 					setMode(modeName)
-					Overlay.unregisterPopover(modeOuter)
-					closePopover()
+					dismissRegisteredPopover(modeOuter, closePopover)
 				end)
 			end
 
@@ -5369,9 +5415,7 @@ __modules["Components/Widgets"] = function()
 
 		pickButton.MouseButton1Click:Connect(function()
 			Overlay.closeActivePopover()
-			if Registry.listeningKeyPicker ~= nil and Registry.listeningKeyPicker.cancel then
-				Registry.listeningKeyPicker.cancel()
-			end
+			cancelActiveKeyPickerListener()
 			isListening = true
 			refreshBadgeText()
 
@@ -5572,8 +5616,16 @@ __modules["Components/Widgets"] = function()
 		local activeFontRole = config.FontRole
 		local activePickerTitle: TextLabel? = nil
 
+		local activeColorPopover: Frame? = nil
+		local activeColorPopoverKind: ("picker" | "menu")? = nil
+		local closeActiveColorPopover: (() -> ())? = nil
+
 		function colorPicker:SetVisible(visible: boolean)
-			swatchOuter.Visible = visible == true
+			local shouldShow = visible == true
+			swatchOuter.Visible = shouldShow
+			if not shouldShow then
+				dismissRegisteredPopover(activeColorPopover, closeActiveColorPopover)
+			end
 		end
 
 		function colorPicker:SetTextSize(size: number?): boolean
@@ -5584,7 +5636,48 @@ __modules["Components/Widgets"] = function()
 			return size == nil or (type(size) == "number" and size == size)
 		end
 
+		local function beginColorPopover(kind: "picker" | "menu"): boolean
+			cancelActiveKeyPickerListener()
+			if activeColorPopover ~= nil then
+				local isSameKind = activeColorPopoverKind == kind
+				dismissRegisteredPopover(activeColorPopover, closeActiveColorPopover)
+				if isSameKind then
+					return false
+				end
+			end
+			return true
+		end
+
+		local function registerColorPopover(
+			outer: Frame,
+			kind: "picker" | "menu",
+			anchorButton: Enum.UserInputType,
+			onClose: (() -> ())?
+		): () -> ()
+			local function closePopover()
+				if activeColorPopover == outer then
+					activeColorPopover = nil
+					activeColorPopoverKind = nil
+					closeActiveColorPopover = nil
+				end
+				if onClose ~= nil then
+					onClose()
+				end
+				destroyPopoverFrame(outer)
+			end
+
+			activeColorPopover = outer
+			activeColorPopoverKind = kind
+			closeActiveColorPopover = closePopover
+			Overlay.registerPopover(outer, closePopover, swatchButton, anchorButton)
+			return closePopover
+		end
+
 		local function openContextMenu()
+			if not beginColorPopover("menu") then
+				return
+			end
+
 			local overlayLayer = Registry.overlayLayer
 			if not overlayLayer then
 				return
@@ -5605,13 +5698,7 @@ __modules["Components/Widgets"] = function()
 			Common.addPadding(menuInner, 2, 2, 2, 2)
 			Common.addListLayout(menuInner, 1)
 
-			local function closeMenu()
-				Theme.unbindSubtree(menuOuter)
-				if menuOuter.Parent ~= nil then
-					menuOuter:Destroy()
-				end
-			end
-			Overlay.registerPopover(menuOuter, closeMenu)
+			local closeMenu = registerColorPopover(menuOuter, "menu", Enum.UserInputType.MouseButton2, nil)
 
 			local function addAction(labelText: string, onClick: () -> ())
 				local actionButton = Theme.create("TextButton", {
@@ -5635,8 +5722,7 @@ __modules["Components/Widgets"] = function()
 					Theme.register(actionButton, { TextColor3 = "TextPrimary" })
 				end)
 				actionButton.MouseButton1Click:Connect(function()
-					Overlay.unregisterPopover(menuOuter)
-					closeMenu()
+					dismissRegisteredPopover(menuOuter, closeMenu)
 					onClick()
 				end)
 			end
@@ -5659,6 +5745,10 @@ __modules["Components/Widgets"] = function()
 		end
 
 		local function openPickerPopover()
+			if not beginColorPopover("picker") then
+				return
+			end
+
 			local overlayLayer = Registry.overlayLayer
 			if not overlayLayer then
 				return
@@ -5694,14 +5784,10 @@ __modules["Components/Widgets"] = function()
 				BackgroundColor3 = "AccentPrimary",
 			})
 
-			local function closePopover()
+			registerColorPopover(pickerOuter, "picker", Enum.UserInputType.MouseButton1, function()
+				activePickerTitle = nil
 				Registry.activeDrag = nil
-				Theme.unbindSubtree(pickerOuter)
-				if pickerOuter.Parent ~= nil then
-					pickerOuter:Destroy()
-				end
-			end
-			Overlay.registerPopover(pickerOuter, closePopover)
+			end)
 
 			if hasTitle then
 				local pickerTitle = Theme.create("TextLabel", {
@@ -7231,12 +7317,7 @@ __modules["Components/Widgets"] = function()
 			local menuToClose = activeListOuter
 			activeListOuter = nil
 			refreshOpenMenu = nil
-			if menuToClose then
-				Theme.unbindSubtree(menuToClose)
-				if menuToClose.Parent ~= nil then
-					menuToClose:Destroy()
-				end
-			end
+			destroyPopoverFrame(menuToClose)
 			Overlay.tween(chevron, 0.12, { Rotation = 0 })
 			Common.tweenBorderToken(dropdownStroke, "Color", "BorderOuter")
 		end
@@ -7325,9 +7406,8 @@ __modules["Components/Widgets"] = function()
 
 		function dropdownObject:SetVisible(visible: boolean)
 			local shouldShow = Common.setRowVisible(row, visible)
-			if not shouldShow and activeListOuter ~= nil then
-				Overlay.unregisterPopover(activeListOuter)
-				closeMenu()
+			if not shouldShow then
+				dismissRegisteredPopover(activeListOuter, closeMenu)
 			end
 		end
 
@@ -7346,8 +7426,7 @@ __modules["Components/Widgets"] = function()
 
 		trigger.MouseButton1Click:Connect(function()
 			if activeListOuter ~= nil then
-				Overlay.unregisterPopover(activeListOuter)
-				closeMenu()
+				dismissRegisteredPopover(activeListOuter, closeMenu)
 				return
 			end
 
@@ -7379,7 +7458,7 @@ __modules["Components/Widgets"] = function()
 			activeListOuter = listOuter
 			Overlay.tween(chevron, 0.12, { Rotation = 180 })
 			Common.tweenBorderToken(dropdownStroke, "Color", "AccentPrimary")
-			Overlay.registerPopover(listOuter, closeMenu, trigger)
+			Overlay.registerPopover(listOuter, closeMenu, trigger, Enum.UserInputType.MouseButton1)
 
 			local searchBox: TextBox? = nil
 			local filterHeight = 0
@@ -7607,8 +7686,7 @@ __modules["Components/Widgets"] = function()
 							else
 								dropdownObject:SetValue(itemName)
 							end
-							Overlay.unregisterPopover(listOuter)
-							closeMenu()
+							dismissRegisteredPopover(listOuter, closeMenu)
 						end
 					end)
 
