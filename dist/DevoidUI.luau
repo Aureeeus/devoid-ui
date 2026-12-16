@@ -459,6 +459,7 @@ __modules["Core/Registry"] = function()
 
 	export type ActivePopover = {
 		container: GuiObject,
+		anchor: GuiObject?,
 		close: () -> (),
 	}
 
@@ -2575,10 +2576,11 @@ __modules["Core/Overlay"] = function()
 		active.close()
 	end
 
-	function Overlay.registerPopover(container: GuiObject, closeFn: () -> ())
+	function Overlay.registerPopover(container: GuiObject, closeFn: () -> (), anchor: GuiObject?)
 		Overlay.closeActivePopover(container)
 		Registry.activePopover = {
 			container = container,
+			anchor = anchor,
 			close = closeFn,
 		}
 	end
@@ -2680,6 +2682,12 @@ __modules["Core/Overlay"] = function()
 			return inputService:IsKeyDown(Enum.KeyCode.LeftAlt) or inputService:IsKeyDown(Enum.KeyCode.RightAlt)
 		end
 		return inputService:IsKeyDown(modifierKey)
+	end
+
+	local function isPointInsideGui(point: Vector2 | Vector3, gui: GuiObject): boolean
+		local pos = gui.AbsolutePosition
+		local size = gui.AbsoluteSize
+		return point.X >= pos.X and point.X <= pos.X + size.X and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
 	end
 
 	function Overlay.init(screenGui: ScreenGui)
@@ -2800,13 +2808,13 @@ __modules["Core/Overlay"] = function()
 			then
 				local active = Registry.activePopover
 				if active and active.container.Parent ~= nil and active.container.Visible then
-					-- input.Position shares the exact GuiInset-relative coordinate space as AbsolutePosition.
-					local mousePos = input.Position
-					local pos = active.container.AbsolutePosition
-					local size = active.container.AbsoluteSize
-					local insideX = mousePos.X >= pos.X and mousePos.X <= pos.X + size.X
-					local insideY = mousePos.Y >= pos.Y and mousePos.Y <= pos.Y + size.Y
-					if not (insideX and insideY) then
+					-- Skip closing on MouseButton1 press over the anchor trigger so its click handler toggles cleanly.
+					local insideContainer = isPointInsideGui(input.Position, active.container)
+					local insideTriggerAnchor = input.UserInputType == Enum.UserInputType.MouseButton1
+						and active.anchor ~= nil
+						and active.anchor.Parent ~= nil
+						and isPointInsideGui(input.Position, active.anchor)
+					if not insideContainer and not insideTriggerAnchor then
 						Overlay.closeActivePopover()
 					end
 				end
@@ -3786,6 +3794,8 @@ __modules["Containers/Hud"] = function()
 		_watermarkDraggable = true,
 		_watermarkLowercase = true,
 		_watermarkRawText = "devoid",
+		_watermarkWidth = nil :: number?,
+		_watermarkTextAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
 		_keybindOuterStroke = nil :: UIStroke?,
 		_keybindInner = nil :: Frame?,
 		_ghostRail = nil :: Frame?,
@@ -3804,6 +3814,7 @@ __modules["Containers/Hud"] = function()
 		_keybindAccentColor = nil :: Color3?,
 		_keybindTextSize = nil :: number?,
 		_keybindFontRole = nil :: Types.FontRole?,
+		_keybindHeaderAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
 		_listedCount = 0,
 		_activeCount = 0,
 		_modeColumnWidth = 0,
@@ -3813,24 +3824,6 @@ __modules["Containers/Hud"] = function()
 		_pendingWidthKeys = {} :: { [string]: boolean },
 		_widthEpoch = 0,
 	}
-
-	local function syncWatermarkHeight()
-		if Registry.watermarkFrame and Hud._watermarkLabel then
-			local watermarkHeight = Common.computeLineHeight(Hud._watermarkLabel.TextSize, 9, 20)
-			if Registry.watermarkFrame.Size.Y.Offset ~= watermarkHeight then
-				Registry.watermarkFrame.Size = UDim2.fromOffset(0, watermarkHeight)
-			end
-		end
-	end
-
-	local function syncEmptyLabelHeight()
-		if Hud._emptyLabel then
-			local emptyHeight = Common.computeLineHeight(Hud._emptyLabel.TextSize, 4, 15)
-			if Hud._emptyLabel.Size.Y.Offset ~= emptyHeight then
-				Hud._emptyLabel.Size = UDim2.new(1, 0, 0, emptyHeight)
-			end
-		end
-	end
 
 	local function syncWatermarkPadding()
 		if not Hud._watermarkPadding then
@@ -3842,6 +3835,63 @@ __modules["Containers/Hud"] = function()
 			Hud._watermarkPadding.PaddingLeft = UDim.new(0, 19)
 		else
 			Hud._watermarkPadding.PaddingLeft = UDim.new(0, 10)
+		end
+	end
+
+	local function resolveTextXAlignment(explicitAlignment: Enum.TextXAlignment?, centerFlag: boolean?): Enum.TextXAlignment?
+		if explicitAlignment ~= nil then
+			if
+				explicitAlignment == Enum.TextXAlignment.Left
+				or explicitAlignment == Enum.TextXAlignment.Center
+				or explicitAlignment == Enum.TextXAlignment.Right
+			then
+				return explicitAlignment
+			end
+			return nil
+		end
+		if centerFlag ~= nil then
+			return if centerFlag == true then Enum.TextXAlignment.Center else Enum.TextXAlignment.Left
+		end
+		return nil
+	end
+
+	function Hud.applyWatermarkStyle()
+		local watermarkOuter = Registry.watermarkFrame
+		local watermarkInner = Hud._watermarkSpecular
+		local watermarkLabel = Hud._watermarkLabel
+		if not watermarkOuter or not watermarkInner or not watermarkLabel then
+			return
+		end
+
+		local watermarkHeight = Common.computeLineHeight(watermarkLabel.TextSize, 9, 20)
+		local fixedWidth = Hud._watermarkWidth
+		if fixedWidth ~= nil then
+			watermarkOuter.AutomaticSize = Enum.AutomaticSize.None
+			watermarkOuter.Size = UDim2.fromOffset(fixedWidth, watermarkHeight)
+			watermarkInner.AutomaticSize = Enum.AutomaticSize.None
+			watermarkInner.Size = UDim2.fromScale(1, 1)
+			watermarkLabel.AutomaticSize = Enum.AutomaticSize.None
+			watermarkLabel.Size = UDim2.fromScale(1, 1)
+			watermarkLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		else
+			watermarkOuter.AutomaticSize = Enum.AutomaticSize.X
+			watermarkOuter.Size = UDim2.fromOffset(0, watermarkHeight)
+			watermarkInner.AutomaticSize = Enum.AutomaticSize.X
+			watermarkInner.Size = UDim2.new(0, 0, 1, 0)
+			watermarkLabel.AutomaticSize = Enum.AutomaticSize.X
+			watermarkLabel.Size = UDim2.new(0, 0, 1, 0)
+			watermarkLabel.TextTruncate = Enum.TextTruncate.None
+		end
+		watermarkLabel.TextXAlignment = Hud._watermarkTextAlignment
+		syncWatermarkPadding()
+	end
+
+	local function syncEmptyLabelHeight()
+		if Hud._emptyLabel then
+			local emptyHeight = Common.computeLineHeight(Hud._emptyLabel.TextSize, 4, 15)
+			if Hud._emptyLabel.Size.Y.Offset ~= emptyHeight then
+				Hud._emptyLabel.Size = UDim2.new(1, 0, 0, emptyHeight)
+			end
 		end
 	end
 
@@ -4074,13 +4124,18 @@ __modules["Containers/Hud"] = function()
 		if Hud._keybindHeaderRule then
 			Hud._keybindHeaderRule.Visible = showTopLine
 		end
+		local headerAlignment = Hud._keybindHeaderAlignment
 		if Hud._tacticalHeaderTitle then
+			Hud._tacticalHeaderTitle.TextXAlignment = headerAlignment
 			Hud._tacticalHeaderTitle.Position = UDim2.fromOffset(8, if showTopLine then 2 else 0)
 			Hud._tacticalHeaderTitle.Size = UDim2.new(1, -16, 0, tacticalHeaderHeight - (if showTopLine then 3 else 1))
 		end
 		if Hud._ghostHeader then
 			Hud._ghostHeader.Visible = isGhost
 			Hud._ghostHeader.Size = UDim2.new(1, 0, 0, ghostHeaderHeight)
+		end
+		if Hud._ghostHeaderLabel then
+			Hud._ghostHeaderLabel.TextXAlignment = headerAlignment
 		end
 		if Hud._keybindBody then
 			Hud._keybindBody.Position = UDim2.fromOffset(0, if isGhost then ghostHeaderHeight else (tacticalHeaderHeight + 1))
@@ -4112,6 +4167,8 @@ __modules["Containers/Hud"] = function()
 		Hud._watermarkDraggable = true
 		Hud._watermarkLowercase = true
 		Hud._watermarkRawText = "devoid"
+		Hud._watermarkWidth = nil
+		Hud._watermarkTextAlignment = Enum.TextXAlignment.Left
 		Hud._keybindOuterStroke = nil
 		Hud._keybindInner = nil
 		Hud._ghostRail = nil
@@ -4130,6 +4187,7 @@ __modules["Containers/Hud"] = function()
 		Hud._keybindAccentColor = nil
 		Hud._keybindTextSize = nil
 		Hud._keybindFontRole = nil
+		Hud._keybindHeaderAlignment = Enum.TextXAlignment.Left
 		Hud._listedCount = 0
 		Hud._activeCount = 0
 		Hud._modeColumnWidth = 0
@@ -4370,7 +4428,7 @@ __modules["Containers/Hud"] = function()
 		Hud._emptyLabel = emptyLabel
 
 		local function syncHudLayout()
-			syncWatermarkHeight()
+			Hud.applyWatermarkStyle()
 			syncEmptyLabelHeight()
 			Hud.applyKeybindStyle()
 			syncKeybindColumnWidths(true)
@@ -4388,6 +4446,8 @@ __modules["Containers/Hud"] = function()
 	end
 
 	function Hud.configureWatermark(config: Types.WatermarkConfig)
+		local styleChanged = false
+
 		if config.Lowercase ~= nil then
 			Hud._watermarkLowercase = config.Lowercase == true
 			Hud.setWatermark(Hud._watermarkRawText)
@@ -4400,6 +4460,13 @@ __modules["Containers/Hud"] = function()
 		end
 		if config.Position ~= nil and Registry.watermarkFrame then
 			Registry.watermarkFrame.Position = config.Position
+		end
+		if type(config.Width) == "number" and config.Width == config.Width then
+			local nextWidth: number? = if config.Width > 0 then math.max(80, math.round(config.Width)) else nil
+			if Hud._watermarkWidth ~= nextWidth then
+				Hud._watermarkWidth = nextWidth
+				styleChanged = true
+			end
 		end
 		if Hud._watermarkSpecular then
 			if config.ShowTopLine ~= nil then
@@ -4445,12 +4512,22 @@ __modules["Containers/Hud"] = function()
 			if config.FontRole ~= nil then
 				Theme.registerFont(Hud._watermarkLabel, config.FontRole)
 			end
-			if config.TextSize ~= nil then
-				Theme.setInstanceTextSize(Hud._watermarkLabel, config.TextSize, true)
-				syncWatermarkHeight()
+			if config.TextSize ~= nil and Theme.setInstanceTextSize(Hud._watermarkLabel, config.TextSize, true) then
+				styleChanged = true
 			end
 		end
-		syncWatermarkPadding()
+		if config.TextAlignment ~= nil or config.CenterText ~= nil then
+			local nextAlignment = resolveTextXAlignment(config.TextAlignment, config.CenterText)
+			if nextAlignment ~= nil and nextAlignment ~= Hud._watermarkTextAlignment then
+				Hud._watermarkTextAlignment = nextAlignment
+				styleChanged = true
+			end
+		end
+		if styleChanged then
+			Hud.applyWatermarkStyle()
+		else
+			syncWatermarkPadding()
+		end
 	end
 
 	function Hud.setWatermarkVisibility(visible: boolean)
@@ -4536,17 +4613,27 @@ __modules["Containers/Hud"] = function()
 			end
 			rowsChanged = true
 		end
+		if config.HeaderTextSize ~= nil then
+			if Hud._tacticalHeaderTitle and Theme.setInstanceTextSize(Hud._tacticalHeaderTitle, config.HeaderTextSize, true) then
+				styleChanged = true
+			end
+			if Hud._ghostHeaderLabel and Theme.setInstanceTextSize(Hud._ghostHeaderLabel, config.HeaderTextSize, true) then
+				styleChanged = true
+			end
+		end
+		if config.HeaderAlignment ~= nil or config.CenterHeader ~= nil then
+			local nextAlignment = resolveTextXAlignment(config.HeaderAlignment, config.CenterHeader)
+			if nextAlignment ~= nil and nextAlignment ~= Hud._keybindHeaderAlignment then
+				Hud._keybindHeaderAlignment = nextAlignment
+				styleChanged = true
+			end
+		end
 		if config.Style ~= nil then
 			Hud.setKeybindStyle(config.Style)
-			if rowsChanged then
-				syncKeybindColumnWidths(true)
-			end
 		elseif styleChanged then
 			Hud.applyKeybindStyle()
-			if rowsChanged then
-				syncKeybindColumnWidths(true)
-			end
-		elseif rowsChanged then
+		end
+		if rowsChanged then
 			syncKeybindColumnWidths(true)
 		end
 		if config.AutoHide ~= nil then
@@ -7050,9 +7137,11 @@ __modules["Components/Widgets"] = function()
 		end
 
 		local activeListOuter: Frame? = nil
+		local refreshOpenMenu: (() -> ())? = nil
 		local function closeMenu()
 			local menuToClose = activeListOuter
 			activeListOuter = nil
+			refreshOpenMenu = nil
 			if menuToClose then
 				Theme.unbindSubtree(menuToClose)
 				if menuToClose.Parent ~= nil then
@@ -7064,10 +7153,6 @@ __modules["Components/Widgets"] = function()
 		end
 
 		function dropdownObject:SetValues(newValues: { string })
-			if activeListOuter ~= nil then
-				Overlay.unregisterPopover(activeListOuter)
-				closeMenu()
-			end
 			dropdownObject.Values = table.clone(newValues)
 			local valueChanged = false
 			if isMulti then
@@ -7091,6 +7176,10 @@ __modules["Components/Widgets"] = function()
 			refreshSummary()
 			if valueChanged then
 				Registry.notifyDependents(dropdownObject)
+			end
+			-- Refresh open popovers in-place so PlayerAdded/PlayerRemoving events never yank the menu shut mid-interaction.
+			if activeListOuter ~= nil and refreshOpenMenu ~= nil then
+				refreshOpenMenu()
 			end
 		end
 
@@ -7196,7 +7285,7 @@ __modules["Components/Widgets"] = function()
 			activeListOuter = listOuter
 			Overlay.tween(chevron, 0.12, { Rotation = 180 })
 			Common.tweenBorderToken(dropdownStroke, "Color", "AccentPrimary")
-			Overlay.registerPopover(listOuter, closeMenu)
+			Overlay.registerPopover(listOuter, closeMenu, trigger)
 
 			local searchBox: TextBox? = nil
 			local filterHeight = 0
@@ -7284,84 +7373,6 @@ __modules["Components/Widgets"] = function()
 				end
 			end
 
-			local function syncOptionVisuals()
-				for _, item in itemRows do
-					renderOptionRow(item)
-				end
-			end
-
-			-- Allocate option rows once per popover open; search toggles Visible without GC churn.
-			for orderIndex, itemName in dropdownObject.Values do
-				local lowerName = string.lower(itemName)
-				local optionButton = Theme.create("TextButton", {
-					LayoutOrder = orderIndex,
-					Size = UDim2.new(1, 0, 0, optionHeight),
-					AutoButtonColor = false,
-					Text = Common.formatText(itemName),
-					TextSize = 12,
-					FontFace = Theme.Fonts.Primary,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					TextTruncate = Enum.TextTruncate.AtEnd,
-					ZIndex = Registry.zLayers.Popover + 3,
-					Parent = scroll,
-				}) :: TextButton
-				Common.applyTextStroke(optionButton)
-				Common.addPadding(optionButton, 0, 6, 0, if isMulti then 20 else 8)
-				applyOptionalTypography({ optionButton }, activeTextSize, activeFontRole)
-
-				local checkInner: Frame? = nil
-				local checkStroke: UIStroke? = nil
-				if isMulti then
-					local _, innerBox, _, innerStroke = Common.createLinoriaBox(
-						optionButton,
-						UDim2.fromOffset(10, 10),
-						UDim2.new(0, -15, 0.5, -5),
-						"BgElevated",
-						Registry.zLayers.Popover + 4,
-						false,
-						false,
-						0
-					)
-					checkInner = innerBox
-					checkStroke = innerStroke
-				end
-
-				local itemEntry: DropdownOptionRow = {
-					name = itemName,
-					lowerName = lowerName,
-					tokens = Common.tokenizeWords(lowerName),
-					baseOrder = orderIndex,
-					button = optionButton,
-					checkInner = checkInner,
-					checkStroke = checkStroke,
-				}
-
-				optionButton.MouseEnter:Connect(function()
-					optionButton.BackgroundTransparency = 0.25
-					Theme.register(optionButton, { BackgroundColor3 = "BgHover" })
-				end)
-				optionButton.MouseLeave:Connect(function()
-					renderOptionRow(itemEntry)
-				end)
-
-				optionButton.MouseButton1Click:Connect(function()
-					if isMulti then
-						dropdownObject:ToggleValue(itemName)
-						renderOptionRow(itemEntry)
-					else
-						if config.AllowNull and dropdownObject.Value == itemName then
-							dropdownObject:SetValue(nil)
-						else
-							dropdownObject:SetValue(itemName)
-						end
-						Overlay.unregisterPopover(listOuter)
-						closeMenu()
-					end
-				end)
-
-				table.insert(itemRows, itemEntry)
-			end
-
 			local noMatchesLabel = Theme.create("TextLabel", {
 				Name = "EmptySearchState",
 				LayoutOrder = 100000000,
@@ -7378,51 +7389,166 @@ __modules["Components/Widgets"] = function()
 				TextColor3 = "TextMuted",
 			}) :: TextLabel
 
+			local lastFilterQuery = ""
+			local function applyFilterQuery(query: string)
+				if query == "" then
+					for _, item in itemRows do
+						if not item.button.Visible then
+							item.button.Visible = true
+						end
+						if item.button.LayoutOrder ~= item.baseOrder then
+							item.button.LayoutOrder = item.baseOrder
+						end
+					end
+					noMatchesLabel.Visible = #itemRows == 0
+					return
+				end
+
+				local visibleCount = 0
+				for _, item in itemRows do
+					local matchScore = Common.scoreSearchMatch(query, item.lowerName, item.tokens)
+					local isMatched = matchScore ~= nil
+					if item.button.Visible ~= isMatched then
+						item.button.Visible = isMatched
+					end
+					if isMatched and matchScore ~= nil then
+						local rankedOrder = math.round(matchScore * 1000) * 10000 + item.baseOrder
+						if item.button.LayoutOrder ~= rankedOrder then
+							item.button.LayoutOrder = rankedOrder
+						end
+						visibleCount += 1
+					end
+				end
+				noMatchesLabel.Visible = visibleCount == 0
+			end
+
+			local function syncOptionRows()
+				-- Diff by option name so PlayerAdded/PlayerRemoving only allocates or destroys changed rows.
+				local reusableByName: { [string]: DropdownOptionRow } = {}
+				for _, oldItem in itemRows do
+					if reusableByName[oldItem.name] == nil then
+						reusableByName[oldItem.name] = oldItem
+					else
+						Theme.unbindSubtree(oldItem.button)
+						oldItem.button:Destroy()
+					end
+				end
+				table.clear(itemRows)
+
+				for orderIndex, itemName in dropdownObject.Values do
+					local existingEntry = reusableByName[itemName]
+					if existingEntry ~= nil then
+						reusableByName[itemName] = nil
+						existingEntry.baseOrder = orderIndex
+						existingEntry.button.LayoutOrder = orderIndex
+						renderOptionRow(existingEntry)
+						table.insert(itemRows, existingEntry)
+						continue
+					end
+
+					local lowerName = string.lower(itemName)
+					local optionButton = Theme.create("TextButton", {
+						LayoutOrder = orderIndex,
+						Size = UDim2.new(1, 0, 0, optionHeight),
+						AutoButtonColor = false,
+						Text = Common.formatText(itemName),
+						TextSize = 12,
+						FontFace = Theme.Fonts.Primary,
+						TextXAlignment = Enum.TextXAlignment.Left,
+						TextTruncate = Enum.TextTruncate.AtEnd,
+						ZIndex = Registry.zLayers.Popover + 3,
+						Parent = scroll,
+					}) :: TextButton
+					Common.applyTextStroke(optionButton)
+					Common.addPadding(optionButton, 0, 6, 0, if isMulti then 20 else 8)
+					applyOptionalTypography({ optionButton }, activeTextSize, activeFontRole)
+
+					local checkInner: Frame? = nil
+					local checkStroke: UIStroke? = nil
+					if isMulti then
+						local _, innerBox, _, innerStroke = Common.createLinoriaBox(
+							optionButton,
+							UDim2.fromOffset(10, 10),
+							UDim2.new(0, -15, 0.5, -5),
+							"BgElevated",
+							Registry.zLayers.Popover + 4,
+							false,
+							false,
+							0
+						)
+						checkInner = innerBox
+						checkStroke = innerStroke
+					end
+
+					local itemEntry: DropdownOptionRow = {
+						name = itemName,
+						lowerName = lowerName,
+						tokens = Common.tokenizeWords(lowerName),
+						baseOrder = orderIndex,
+						button = optionButton,
+						checkInner = checkInner,
+						checkStroke = checkStroke,
+					}
+
+					optionButton.MouseEnter:Connect(function()
+						optionButton.BackgroundTransparency = 0.25
+						Theme.register(optionButton, { BackgroundColor3 = "BgHover" })
+					end)
+					optionButton.MouseLeave:Connect(function()
+						renderOptionRow(itemEntry)
+					end)
+
+					optionButton.MouseButton1Click:Connect(function()
+						if isMulti then
+							dropdownObject:ToggleValue(itemName)
+							renderOptionRow(itemEntry)
+						else
+							if config.AllowNull and dropdownObject.Value == itemName then
+								dropdownObject:SetValue(nil)
+							else
+								dropdownObject:SetValue(itemName)
+							end
+							Overlay.unregisterPopover(listOuter)
+							closeMenu()
+						end
+					end)
+
+					renderOptionRow(itemEntry)
+					table.insert(itemRows, itemEntry)
+				end
+
+				for _, staleItem in reusableByName do
+					Theme.unbindSubtree(staleItem.button)
+					staleItem.button:Destroy()
+				end
+			end
+
+			local function syncMenuGeometry()
+				local scrollHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
+				scroll.Size = UDim2.new(1, 0, 0, scrollHeight)
+				local estimatedListHeight = scrollHeight + (if searchBox then (filterHeight + 2) else 2)
+				Overlay.placeBelowAnchor(listOuter, dropdownOuter, 0, estimatedListHeight)
+			end
+
 			if searchBox then
-				local lastFilterQuery = ""
 				searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 					local query = string.lower((string.gsub(searchBox.Text, "^%s*(.-)%s*$", "%1")))
 					if query == lastFilterQuery then
 						return
 					end
 					lastFilterQuery = query
-
-					if query == "" then
-						for _, item in itemRows do
-							if not item.button.Visible then
-								item.button.Visible = true
-							end
-							if item.button.LayoutOrder ~= item.baseOrder then
-								item.button.LayoutOrder = item.baseOrder
-							end
-						end
-						noMatchesLabel.Visible = #itemRows == 0
-						return
-					end
-
-					local visibleCount = 0
-					for _, item in itemRows do
-						local matchScore = Common.scoreSearchMatch(query, item.lowerName, item.tokens)
-						local isMatched = matchScore ~= nil
-						if item.button.Visible ~= isMatched then
-							item.button.Visible = isMatched
-						end
-						if isMatched and matchScore ~= nil then
-							local rankedOrder = math.round(matchScore * 1000) * 10000 + item.baseOrder
-							if item.button.LayoutOrder ~= rankedOrder then
-								item.button.LayoutOrder = rankedOrder
-							end
-							visibleCount += 1
-						end
-					end
-					noMatchesLabel.Visible = visibleCount == 0
+					applyFilterQuery(query)
 				end)
 			end
 
-			syncOptionVisuals()
-			local estimatedListHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
-				+ (if searchBox then (filterHeight + 2) else 2)
-			Overlay.placeBelowAnchor(listOuter, dropdownOuter, 0, estimatedListHeight)
+			refreshOpenMenu = function()
+				syncOptionRows()
+				applyFilterQuery(lastFilterQuery)
+				syncMenuGeometry()
+			end
+
+			syncOptionRows()
+			syncMenuGeometry()
 			Overlay.animatePopoverIn(listOuter)
 		end)
 
