@@ -2608,6 +2608,8 @@ __modules["Core/Overlay"] = function()
 		anchorButton: Enum.UserInputType?
 	)
 		Overlay.closeActivePopover(container)
+		-- Sink pointer clicks and holds on popovers that extend outside MainWindow bounds.
+		container.Active = true
 		Registry.activePopover = {
 			container = container,
 			anchor = anchor,
@@ -9461,10 +9463,12 @@ __modules["Containers/Window"] = function()
 			Parent = screenGui,
 		}) :: Frame
 
+		-- Sink pointer input over the window so CameraModule and scripts receive gameProcessed = true on right-click hold.
 		local mainFrame = Theme.create("Frame", {
 			Name = "MainWindow",
 			Position = initialPos,
 			Size = UDim2.fromOffset(currentWindowSize.X, currentWindowSize.Y),
+			Active = true,
 			ClipsDescendants = true,
 			Visible = false,
 			ZIndex = Registry.zLayers.Base,
