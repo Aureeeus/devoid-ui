@@ -18,15 +18,7 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 		ZIndex = Registry.zLayers.Base + 1,
 		Parent = parentColumn,
 	}) :: Frame
-	Common.addPadding(boxOuter, 1, 1, 1, 1)
-
-	Theme.create("UIStroke", {
-		Thickness = 1,
-		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-		Parent = boxOuter,
-	}, {
-		Color = "BorderOuter",
-	})
+	local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
 
 	local boxInner = Theme.create("Frame", {
 		Name = "BoxInner",
@@ -39,13 +31,15 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 	}, {
 		BackgroundColor3 = "BgSurface",
 	}) :: Frame
-	Common.addStroke(boxInner, "BorderStrong", 1)
 	Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
+
+	-- Render borders above TabStrip buttons so opaque tab headers never overwrite the 2px frame outline.
+	Common.addContainerBorders(boxInner, Registry.zLayers.Base + 5, true)
 
 	Theme.create("Frame", {
 		Name = "HighlightBar",
-		Position = UDim2.fromOffset(0, 0),
-		Size = UDim2.new(1, 0, 0, 2),
+		Position = UDim2.fromOffset(1, 1),
+		Size = UDim2.new(1, -2, 0, 1),
 		BorderSizePixel = 0,
 		ZIndex = Registry.zLayers.Base + 4,
 		Parent = boxInner,
@@ -55,8 +49,8 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 
 	local tabStrip = Theme.create("Frame", {
 		Name = "TabStrip",
-		Position = UDim2.fromOffset(0, 2),
-		Size = UDim2.new(1, 0, 0, 20),
+		Position = UDim2.fromOffset(2, 2),
+		Size = UDim2.new(1, -4, 0, 20),
 		BackgroundTransparency = 1,
 		ZIndex = Registry.zLayers.Base + 2,
 		Parent = boxInner,
@@ -69,9 +63,16 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 	}
 	local subtabOrder: { any } = {}
 	local activeSubtab: any = nil
+	local lastTopPadding = -1
 	local lastStripHeight = -1
 
 	local function syncTabboxLayout()
+		local nextTopPadding = Common.computeGroupTopPadding()
+		if nextTopPadding ~= lastTopPadding then
+			lastTopPadding = nextTopPadding
+			boxPadding.PaddingTop = UDim.new(0, nextTopPadding)
+		end
+
 		local maxTextSize = 12
 		for _, subtab in subtabOrder do
 			if subtab.HeaderButton.TextSize > maxTextSize then
@@ -83,11 +84,12 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 			return
 		end
 		lastStripHeight = stripHeight
-		tabStrip.Size = UDim2.new(1, 0, 0, stripHeight)
+		tabStrip.Size = UDim2.new(1, -4, 0, stripHeight)
 		for _, subtab in subtabOrder do
 			subtab.Body.Position = UDim2.fromOffset(0, stripHeight + 2)
 		end
 	end
+	syncTabboxLayout()
 	Theme.registerTextLayoutCallback(boxInner, syncTabboxLayout)
 
 	local function reflowHeaders()
@@ -119,6 +121,10 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 			TextColor3 = "TextSecondary",
 		}) :: TextButton
 		Common.applyTextStroke(headerButton)
+		Theme.create("UIFlexItem", {
+			FlexMode = Enum.UIFlexMode.Fill,
+			Parent = headerButton,
+		})
 
 		local bottomSeam = Theme.create("Frame", {
 			Name = "Seam",

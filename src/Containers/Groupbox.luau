@@ -7,31 +7,6 @@ local Widgets = require("../Components/Widgets")
 
 local Groupbox = {}
 
-local function addBorderEdge(
-	parent: Frame,
-	name: string,
-	position: UDim2,
-	size: UDim2,
-	anchorPoint: Vector2?,
-	colorToken: string,
-	zIndex: number
-)
-	local edgeProperties: { [string]: any } = {
-		Name = name,
-		Position = position,
-		Size = size,
-		BorderSizePixel = 0,
-		ZIndex = zIndex,
-		Parent = parent,
-	}
-	if anchorPoint then
-		edgeProperties.AnchorPoint = anchorPoint
-	end
-	Theme.create("Frame", edgeProperties, {
-		BackgroundColor3 = colorToken,
-	})
-end
-
 function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: string, layoutOrder: number)
 	local displayTitle = Common.formatText(title)
 	local searchTitle = string.lower(title)
@@ -46,7 +21,7 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 		ZIndex = Registry.zLayers.Base + 1,
 		Parent = parentColumn,
 	}) :: Frame
-	local boxPadding = Common.addPadding(boxOuter, 8, 0, 0, 0)
+	local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
 
 	local boxInner = Theme.create("Frame", {
 		Name = "BoxInner",
@@ -61,14 +36,8 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 	}) :: Frame
 	Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
 
-	local borderZ = Registry.zLayers.Base + 2
 	-- 3-sided borders (Left, Right, Bottom) leave the top edge open for the notched header.
-	addBorderEdge(boxInner, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), nil, "BorderOuter", borderZ)
-	addBorderEdge(boxInner, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, 1, 1, 0), Vector2.new(1, 0), "BorderOuter", borderZ)
-	addBorderEdge(boxInner, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, 1), Vector2.new(0, 1), "BorderOuter", borderZ)
-	addBorderEdge(boxInner, "InnerBorderLeft", UDim2.fromOffset(1, 1), UDim2.new(0, 1, 1, -2), nil, "BorderStrong", borderZ)
-	addBorderEdge(boxInner, "InnerBorderRight", UDim2.new(1, -1, 0, 1), UDim2.new(0, 1, 1, -2), Vector2.new(1, 0), "BorderStrong", borderZ)
-	addBorderEdge(boxInner, "InnerBorderBottom", UDim2.new(0, 1, 1, -1), UDim2.new(1, -2, 0, 1), Vector2.new(0, 1), "BorderStrong", borderZ)
+	Common.addContainerBorders(boxInner, Registry.zLayers.Base + 2, false)
 
 	local _, headerTitle = Common.createHeaderRule(boxInner, displayTitle, "BgSurface", Registry.zLayers.Base + 3, {
 		TextSize = 14,
@@ -99,7 +68,7 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 		end
 		lastHeaderHeight = headerHeight
 		local halfHeight = math.floor(headerHeight / 2)
-		boxPadding.PaddingTop = UDim.new(0, math.max(8, halfHeight - 1))
+		boxPadding.PaddingTop = UDim.new(0, Common.computeGroupTopPadding(headerTitle.TextSize))
 		body.Position = UDim2.fromOffset(0, halfHeight + 2)
 	end
 	syncGroupboxHeaderSpacing()

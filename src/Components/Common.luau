@@ -123,6 +123,46 @@ function Common.addStroke(parent: Instance, colorToken: string?, thickness: numb
 	}) :: UIStroke
 end
 
+local function addBorderEdge(
+	parent: Frame,
+	name: string,
+	position: UDim2,
+	size: UDim2,
+	anchorPoint: Vector2?,
+	colorToken: string,
+	zIndex: number
+)
+	local edgeProperties: { [string]: any } = {
+		Name = name,
+		Position = position,
+		Size = size,
+		BorderSizePixel = 0,
+		ZIndex = zIndex,
+		Parent = parent,
+	}
+	if anchorPoint then
+		edgeProperties.AnchorPoint = anchorPoint
+	end
+	Theme.create("Frame", edgeProperties, {
+		BackgroundColor3 = colorToken,
+	})
+end
+
+-- Renders crisp 1px inner Frame borders strictly inside parent bounds so containers avoid UIStroke outward bleed and scale blur.
+function Common.addContainerBorders(parent: Frame, zIndex: number, includeTopOuter: boolean?)
+	addBorderEdge(parent, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), nil, "BorderOuter", zIndex)
+	addBorderEdge(parent, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, 1, 1, 0), Vector2.new(1, 0), "BorderOuter", zIndex)
+	addBorderEdge(parent, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, 1), Vector2.new(0, 1), "BorderOuter", zIndex)
+	local innerTopOffset = if includeTopOuter then 2 else 1
+	local innerHeightOffset = if includeTopOuter then -3 else -2
+	if includeTopOuter then
+		addBorderEdge(parent, "OuterBorderTop", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), nil, "BorderOuter", zIndex)
+	end
+	addBorderEdge(parent, "InnerBorderLeft", UDim2.fromOffset(1, innerTopOffset), UDim2.new(0, 1, 1, innerHeightOffset), nil, "BorderStrong", zIndex)
+	addBorderEdge(parent, "InnerBorderRight", UDim2.new(1, -1, 0, innerTopOffset), UDim2.new(0, 1, 1, innerHeightOffset), Vector2.new(1, 0), "BorderStrong", zIndex)
+	addBorderEdge(parent, "InnerBorderBottom", UDim2.new(0, 1, 1, -1), UDim2.new(1, -2, 0, 1), Vector2.new(0, 1), "BorderStrong", zIndex)
+end
+
 function Common.addPadding(parent: Instance, top: number, right: number, bottom: number, left: number): UIPadding
 	return Theme.create("UIPadding", {
 		PaddingTop = UDim.new(0, top),
@@ -320,6 +360,13 @@ end
 
 function Common.computeLineHeight(textSize: number, padding: number, minHeight: number): number
 	return math.max(minHeight, textSize + padding)
+end
+
+-- Matches Groupbox notched-header top clearance so side-by-side Groupbox and Tabbox surfaces align on the same Y baseline.
+function Common.computeGroupTopPadding(headerTextSize: number?): number
+	local resolvedTextSize = headerTextSize or Theme.getScaledTextSize(14, "Header")
+	local headerHeight = Common.computeLineHeight(resolvedTextSize, 4, 18)
+	return math.max(8, math.floor(headerHeight / 2) - 1)
 end
 
 function Common.setRowVisible(target: GuiObject, visible: boolean): boolean
