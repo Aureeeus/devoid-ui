@@ -4131,6 +4131,136 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		libFix:Unload()
 	end)
 
+	test("keeps open Player dropdown open and preserves search filter across PlayerAdded and PlayerRemoving", function()
+		local function findDescendantLocal(root: any, predicate: (any) -> boolean): any
+			if not root or not root._children then
+				return nil
+			end
+			for child in root._children do
+				if predicate(child) then
+					return child
+				end
+				local nested = findDescendantLocal(child, predicate)
+				if nested then
+					return nested
+				end
+			end
+			return nil
+		end
+
+		local function collectOptionTexts(scrollInst: any): { [string]: boolean }
+			local found: { [string]: boolean } = {}
+			for child in scrollInst._children do
+				if child.ClassName == "TextButton" and child.Visible then
+					found[child.Text] = true
+				end
+			end
+			return found
+		end
+
+		local originalPlayers = table.clone(mockPlayers)
+		local libLive = loadDevoidBundle(env)
+		local winLive = libLive:CreateWindow({ Title = "PlayerLive", AutoShow = true, FlipAnimation = false })
+		local tabLive = winLive:AddTab("Combat", "combat")
+		local groupLive = tabLive:AddLeftGroupbox("Targets")
+
+		local playerDrop = groupLive:AddDropdown("TargetPlayerLive", {
+			Text = "Focus Player",
+			SpecialType = "Player",
+			ExcludeLocalPlayer = true,
+			Searchable = true,
+			AllowNull = true,
+		})
+		playerDrop:SetValue("ZetaPlayer")
+		assertEqual(playerDrop.Value, "ZetaPlayer", "Initial selected player should be ZetaPlayer")
+
+		local dropRow = findDescendantLocal(groupLive.Body, function(c) return c.Name == "Dropdown_TargetPlayerLive" end)
+		local triggerBtn = findDescendantLocal(dropRow, function(c) return c.ClassName == "TextButton" end)
+		triggerBtn.MouseButton1Click:Fire()
+
+		local overlayLayer = findDescendantLocal(winLive.MainFrame.Parent, function(c) return c.Name == "OverlayLayer" end)
+		local scrollInst = findDescendantLocal(overlayLayer, function(c) return c.ClassName == "ScrollingFrame" and not c.Destroyed end)
+		local openPopover = if scrollInst and scrollInst.Parent then scrollInst.Parent.Parent else nil
+		assertTrue(openPopover ~= nil, "Clicking player dropdown should open popover")
+
+		local filterBox = findDescendantLocal(openPopover, function(c) return c.ClassName == "TextBox" end)
+		assertTrue(filterBox ~= nil and scrollInst ~= nil, "Searchable dropdown should expose TextBox and ScrollingFrame")
+		local initialAlphaBtn = findDescendantLocal(scrollInst, function(c) return c.ClassName == "TextButton" and c.Text == "alphaplayer" end)
+		assertTrue(initialAlphaBtn ~= nil, "Expected AlphaPlayer button in open dropdown")
+
+		-- Simulate player joining while dropdown is open without typing filter first
+		local bravo = { Name = "BravoPlayer" }
+		table.insert(mockPlayers, bravo)
+		serviceInstances.Players.PlayerAdded:Fire(bravo)
+
+		assertFalse(openPopover.Destroyed, "PlayerAdded must NOT close open player dropdown")
+		assertTrue(openPopover.Parent == overlayLayer, "Open popover must remain mounted in OverlayLayer after PlayerAdded")
+		local reusedAlphaBtn = findDescendantLocal(scrollInst, function(c) return c.ClassName == "TextButton" and c.Text == "alphaplayer" end)
+		assertEqual(reusedAlphaBtn, initialAlphaBtn, "Existing player option row should be reused without reallocation")
+		local visibleAfterJoin = collectOptionTexts(scrollInst)
+		assertTrue(visibleAfterJoin["bravoplayer"] == true, "Newly joined player should appear immediately in open menu")
+		assertTrue(visibleAfterJoin["zetaplayer"] == true, "Existing player should remain visible in open menu")
+
+		-- Type search filter while open, then fire PlayerAdded and PlayerRemoving
+		filterBox.Text = "player"
+		local charlie = { Name = "CharlieHero" }
+		table.insert(mockPlayers, charlie)
+		serviceInstances.Players.PlayerAdded:Fire(charlie)
+
+		assertFalse(openPopover.Destroyed, "PlayerAdded while filtering must keep dropdown open")
+		assertEqual(filterBox.Text, "player", "Search filter text must be preserved across PlayerAdded")
+		local visibleFilteredJoin = collectOptionTexts(scrollInst)
+		assertTrue(visibleFilteredJoin["bravoplayer"] == true, "Filtered list should include matching player")
+		assertNil(visibleFilteredJoin["charliehero"], "Filtered list should hide non-matching joined player")
+
+		-- Remove currently selected ZetaPlayer while menu stays open
+		for i = #mockPlayers, 1, -1 do
+			if mockPlayers[i].Name == "ZetaPlayer" then
+				table.remove(mockPlayers, i)
+			end
+		end
+		serviceInstances.Players.PlayerRemoving:Fire({ Name = "ZetaPlayer" })
+
+		assertFalse(openPopover.Destroyed, "PlayerRemoving must NOT close open player dropdown")
+		assertNil(playerDrop.Value, "Removing selected ZetaPlayer with AllowNull should reset Value to nil")
+		local visibleAfterLeave = collectOptionTexts(scrollInst)
+		assertNil(visibleAfterLeave["zetaplayer"], "Departed player should be removed from open menu")
+		assertTrue(visibleAfterLeave["alphaplayer"] == true, "Remaining matching players should stay visible")
+
+		-- Re-clicking the dropdown trigger (InputBegan + MouseButton1Click) must toggle-close without snapping back open
+		openPopover.AbsolutePosition = { X = 0, Y = 50 }
+		openPopover.AbsoluteSize = { X = 200, Y = 100 }
+		serviceInstances.UserInputService.InputBegan:Fire({
+			UserInputType = env.Enum.UserInputType.MouseButton1,
+			Position = { X = 10, Y = 10 },
+		}, true)
+		assertFalse(openPopover.Destroyed, "Mouse-down on open dropdown trigger should wait for click toggle")
+		triggerBtn.MouseButton1Click:Fire()
+		assertTrue(openPopover.Destroyed, "Re-clicking open dropdown trigger should close the popover")
+		local reopenedScroll = findDescendantLocal(overlayLayer, function(c) return c.ClassName == "ScrollingFrame" and not c.Destroyed end)
+		assertNil(reopenedScroll, "Closed dropdown must not immediately re-open on MouseButton1Click")
+
+		-- Clicking outside both trigger and popover closes an open dropdown
+		triggerBtn.MouseButton1Click:Fire()
+		local reopenedScroll2 = findDescendantLocal(overlayLayer, function(c) return c.ClassName == "ScrollingFrame" and not c.Destroyed end)
+		local reopenedPopover = if reopenedScroll2 and reopenedScroll2.Parent then reopenedScroll2.Parent.Parent else nil
+		assertTrue(reopenedPopover ~= nil, "Dropdown should re-open cleanly on next click")
+		reopenedPopover.AbsolutePosition = { X = 0, Y = 50 }
+		reopenedPopover.AbsoluteSize = { X = 200, Y = 100 }
+		serviceInstances.UserInputService.InputBegan:Fire({
+			UserInputType = env.Enum.UserInputType.MouseButton1,
+			Position = { X = 500, Y = 500 },
+		}, false)
+		assertTrue(reopenedPopover.Destroyed, "Clicking outside open dropdown should close it")
+
+		-- Restore shared mockPlayers and clean up
+		table.clear(mockPlayers)
+		for _, p in originalPlayers do
+			table.insert(mockPlayers, p)
+		end
+		libLive:Unload()
+	end)
+
 	test("exposes full developer customization APIs (Window, Theme, Font, Icons, Notifications, KeybindList, Widgets)", function()
 		local customParent = makeMockInstance("Folder")
 		local libCust = loadDevoidBundle(env)
@@ -4330,6 +4460,68 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		libCust:SetKeybindListConfig({ Style = "Tactical", ShowTopLine = true, ShowMode = true })
 		assertTrue(kbHeaderRule.Visible, "ShowTopLine = true should restore HeaderRule")
 		assertTrue(kbRowMode.Visible, "ShowMode = true should restore ModeLabel")
+
+		local kbTacticalHeader = kbHeaderTitle.Parent
+		local kbGhostHeader: any = nil
+		local kbGhostLabel: any = nil
+		for _, child in libCust.KeybindFrame:GetDescendants() do
+			if child.Name == "GhostHeader" then
+				kbGhostHeader = child
+				for sub in child._children do
+					if sub.ClassName == "TextLabel" then
+						kbGhostLabel = sub
+					end
+				end
+			end
+		end
+		libCust:SetKeybindListConfig({ HeaderTextSize = 14, CenterHeader = true })
+		assertEqual(kbHeaderTitle.TextSize, 14, "HeaderTextSize should update Tactical HeaderTitle TextSize")
+		assertEqual(kbGhostLabel.TextSize, 14, "HeaderTextSize should update Ghost header TextSize")
+		assertEqual(kbTacticalHeader.Size.Y.Offset, 24, "HeaderTextSize = 14 should expand Tactical Header height to 24px")
+		assertEqual(kbBody.Position.Y.Offset, 25, "Expanded Tactical Header should shift Body Y to 25px")
+		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Center, "CenterHeader = true should center Tactical HeaderTitle")
+		assertEqual(kbGhostLabel.TextXAlignment, env.Enum.TextXAlignment.Center, "CenterHeader = true should center Ghost header label")
+
+		libCust:SetKeybindListConfig({ Style = "Ghost", HeaderAlignment = env.Enum.TextXAlignment.Right, CenterHeader = true })
+		assertEqual(kbGhostHeader.Size.Y.Offset, 21, "HeaderTextSize = 14 should expand GhostHeader height to 21px")
+		assertEqual(kbBody.Position.Y.Offset, 21, "Ghost style should shift Body Y to GhostHeader height (21px)")
+		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Right, "HeaderAlignment should take precedence over CenterHeader on Tactical HeaderTitle")
+		assertEqual(kbGhostLabel.TextXAlignment, env.Enum.TextXAlignment.Right, "HeaderAlignment should apply to Ghost header label")
+
+		libCust:SetKeybindListConfig({ Style = "Tactical", CenterHeader = false })
+		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Left, "CenterHeader = false should restore Left alignment")
+		assertEqual(kbGhostLabel.TextXAlignment, env.Enum.TextXAlignment.Left, "CenterHeader = false should restore Left alignment on Ghost header")
+
+		-- Watermark defaults stay untouched (11px, 20px height, Left, AutomaticSize.X) and customize cleanly via applyWatermarkStyle
+		local wmFrame = libCust.WatermarkFrame
+		local wmInner: any = nil
+		local wmLabel: any = nil
+		for _, child in wmFrame:GetDescendants() do
+			if child.Name == "WatermarkInner" then
+				wmInner = child
+			elseif child.Name == "WatermarkLabel" then
+				wmLabel = child
+			end
+		end
+		assertEqual(wmLabel.TextSize, 11, "Default Watermark TextSize should remain 11px")
+		assertEqual(wmFrame.Size.Y.Offset, 20, "Default Watermark height should remain 20px")
+		assertEqual(wmLabel.TextXAlignment, env.Enum.TextXAlignment.Left, "Default Watermark alignment should remain Left")
+		assertEqual(wmFrame.AutomaticSize, env.Enum.AutomaticSize.X, "Default Watermark should auto-size horizontally")
+
+		libCust:SetWatermarkConfig({ Width = 240, TextSize = 14, CenterText = true })
+		assertEqual(wmFrame.AutomaticSize, env.Enum.AutomaticSize.None, "Fixed Watermark Width should disable AutomaticSize.X")
+		assertEqual(wmFrame.Size.X.Offset, 240, "Watermark Width should resize WatermarkFrame to 240px")
+		assertEqual(wmFrame.Size.Y.Offset, 23, "Watermark TextSize = 14 should expand height to 23px while keeping Width")
+		assertEqual(wmLabel.Size.X.Scale, 1, "Fixed Watermark Width should stretch WatermarkLabel width to 100%")
+		assertEqual(wmLabel.TextXAlignment, env.Enum.TextXAlignment.Center, "CenterText = true should center WatermarkLabel")
+
+		libCust:SetWatermarkConfig({ TextAlignment = env.Enum.TextXAlignment.Right, CenterText = true })
+		assertEqual(wmLabel.TextXAlignment, env.Enum.TextXAlignment.Right, "TextAlignment should take precedence over CenterText")
+
+		libCust:SetWatermarkConfig({ Width = 0, CenterText = false })
+		assertEqual(wmFrame.AutomaticSize, env.Enum.AutomaticSize.X, "Width = 0 should revert Watermark to AutomaticSize.X")
+		assertEqual(wmFrame.Size.X.Offset, 0, "Auto-sized Watermark should reset X offset to 0")
+		assertEqual(wmLabel.TextXAlignment, env.Enum.TextXAlignment.Left, "CenterText = false should restore Left alignment")
 
 		-- Verify BottomRight notification anchor
 		local toastLayer: any
