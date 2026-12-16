@@ -32,6 +32,8 @@ __modules["Core/Services"] = function()
 	local listfilesApi: any = listfiles
 	local setclipboardApi: any = setclipboard or toclipboard
 	local getgenvApi: any = getgenv
+	local drawingApi: any = Drawing
+	local drawingNewApi: any = if drawingApi ~= nil then drawingApi.new else nil
 	local cryptApi: any = crypt
 	local base64Lib: any = base64
 	local nativeBase64Decode: any = (
@@ -396,6 +398,28 @@ __modules["Core/Services"] = function()
 		end
 		local ok = pcall(setclipboardApi, text)
 		return ok
+	end
+
+	function Services.createDrawing(kind: string): any?
+		if drawingNewApi == nil then
+			return nil
+		end
+		local ok, drawingObject = pcall(drawingNewApi, kind)
+		if ok and drawingObject ~= nil then
+			return drawingObject
+		end
+		return nil
+	end
+
+	function Services.destroyDrawing(drawingObject: any)
+		if drawingObject == nil then
+			return
+		end
+		if type(drawingObject.Destroy) == "function" then
+			pcall(drawingObject.Destroy, drawingObject)
+		elseif type(drawingObject.Remove) == "function" then
+			pcall(drawingObject.Remove, drawingObject)
+		end
 	end
 
 	function Services.getGlobalEnv(): { [string]: any }?
@@ -3814,6 +3838,10 @@ __modules["Containers/Hud"] = function()
 		_keybindAccentColor = nil :: Color3?,
 		_keybindTextSize = nil :: number?,
 		_keybindFontRole = nil :: Types.FontRole?,
+		_keybindKeycapTextSize = nil :: number?,
+		_keybindModeTextSize = nil :: number?,
+		_keybindKeycapFontRole = nil :: Types.FontRole?,
+		_keybindModeFontRole = nil :: Types.FontRole?,
 		_keybindHeaderAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
 		_listedCount = 0,
 		_activeCount = 0,
@@ -3930,6 +3958,48 @@ __modules["Containers/Hud"] = function()
 		return "[" .. keyName .. "]"
 	end
 
+	local syncKeybindColumnWidths: (forceRefresh: boolean?) -> ()
+
+	local function resolveGhostBindTextSize(): number?
+		if Hud._keybindKeycapTextSize ~= nil and Hud._keybindModeTextSize ~= nil then
+			return math.max(Hud._keybindKeycapTextSize, Hud._keybindModeTextSize)
+		end
+		return Hud._keybindKeycapTextSize or Hud._keybindModeTextSize
+	end
+
+	local function measureMonoTokenWidth(label: TextLabel, text: string, fontRole: string?): number
+		if text == "" then
+			return 0
+		end
+		if label.TextBounds and label.TextBounds.X > 0 and label.Text == text then
+			return math.ceil(label.TextBounds.X)
+		end
+
+		local fontFace = label.FontFace
+		local textSize = label.TextSize
+		local cacheKey = (fontRole or "Mono") .. "\0" .. tostring(textSize) .. "\0" .. text
+		local cached = Hud._textWidthCache[cacheKey]
+		if cached ~= nil then
+			return cached
+		end
+
+		if not Hud._pendingWidthKeys[cacheKey] then
+			Hud._pendingWidthKeys[cacheKey] = true
+			local measureEpoch = Hud._widthEpoch
+			task.spawn(function()
+				local measured = Services.measureTextWidth(text, fontFace, textSize)
+				Hud._pendingWidthKeys[cacheKey] = nil
+				if measureEpoch ~= Hud._widthEpoch or measured == nil then
+					return
+				end
+				Hud._textWidthCache[cacheKey] = math.ceil(measured)
+				syncKeybindColumnWidths(false)
+			end)
+		end
+
+		return math.ceil(#text * (textSize * 0.60))
+	end
+
 	local function applyRowStyle(entry: any)
 		local isGhost = Registry.keybindStyle == "Ghost"
 		local showMode = Hud._keybindShowMode
@@ -3967,9 +4037,16 @@ __modules["Containers/Hud"] = function()
 			entry.ghostBindLabel.Text = formatGhostBindText(entry.lastKeyName, entry.lastModeName)
 		end
 
+		local ghostWidth = if showMode then 82 else 42
+		if isGhost and (entry.ghostBindLabel.TextSize > 10 or Hud._keybindKeycapFontRole ~= nil) then
+			local measuredGhost = measureMonoTokenWidth(entry.ghostBindLabel, entry.ghostBindLabel.Text, Hud._keybindKeycapFontRole)
+			ghostWidth = math.max(ghostWidth, measuredGhost + 4)
+		end
+		entry.ghostBindLabel.Size = UDim2.new(0, ghostWidth, 1, 0)
+
 		entry.nameLabel.Position = UDim2.fromOffset(0, 0)
 		entry.nameLabel.Size = if isGhost
-			then UDim2.new(1, if showMode then -86 else -46, 1, 0)
+			then UDim2.new(1, -(ghostWidth + 4), 1, 0)
 			else UDim2.new(1, -math.max(60, rightMetaWidth + 8), 1, 0)
 	end
 
@@ -3977,41 +4054,6 @@ __modules["Containers/Hud"] = function()
 		for _, entry in Registry.keybindHudEntries do
 			applyRowStyle(entry)
 		end
-	end
-
-	local syncKeybindColumnWidths: (forceRefresh: boolean?) -> ()
-
-	local function measureMonoTokenWidth(label: TextLabel, text: string): number
-		if text == "" then
-			return 0
-		end
-		if label.TextBounds and label.TextBounds.X > 0 and label.Text == text then
-			return math.ceil(label.TextBounds.X)
-		end
-
-		local fontFace = label.FontFace
-		local textSize = label.TextSize
-		local cacheKey = tostring(textSize) .. "\0" .. text
-		local cached = Hud._textWidthCache[cacheKey]
-		if cached ~= nil then
-			return cached
-		end
-
-		if not Hud._pendingWidthKeys[cacheKey] then
-			Hud._pendingWidthKeys[cacheKey] = true
-			local measureEpoch = Hud._widthEpoch
-			task.spawn(function()
-				local measured = Services.measureTextWidth(text, fontFace, textSize)
-				Hud._pendingWidthKeys[cacheKey] = nil
-				if measureEpoch ~= Hud._widthEpoch or measured == nil then
-					return
-				end
-				Hud._textWidthCache[cacheKey] = math.ceil(measured)
-				syncKeybindColumnWidths(false)
-			end)
-		end
-
-		return math.ceil(#text * (textSize * 0.60))
 	end
 
 	syncKeybindColumnWidths = function(forceRefresh: boolean?)
@@ -4029,12 +4071,12 @@ __modules["Containers/Hud"] = function()
 			if not entry.listed then
 				continue
 			end
-			local keycapWidth = measureMonoTokenWidth(entry.keycapLabel, "[" .. entry.lastKeyName .. "]")
+			local keycapWidth = measureMonoTokenWidth(entry.keycapLabel, "[" .. entry.lastKeyName .. "]", Hud._keybindKeycapFontRole)
 			if keycapWidth > maxKeycapWidth then
 				maxKeycapWidth = keycapWidth
 			end
 			if showMode then
-				local modeWidth = measureMonoTokenWidth(entry.modeLabel, entry.lastModeName)
+				local modeWidth = measureMonoTokenWidth(entry.modeLabel, entry.lastModeName, Hud._keybindModeFontRole)
 				if modeWidth > maxModeWidth then
 					maxModeWidth = modeWidth
 				end
@@ -4187,6 +4229,10 @@ __modules["Containers/Hud"] = function()
 		Hud._keybindAccentColor = nil
 		Hud._keybindTextSize = nil
 		Hud._keybindFontRole = nil
+		Hud._keybindKeycapTextSize = nil
+		Hud._keybindModeTextSize = nil
+		Hud._keybindKeycapFontRole = nil
+		Hud._keybindModeFontRole = nil
 		Hud._keybindHeaderAlignment = Enum.TextXAlignment.Left
 		Hud._listedCount = 0
 		Hud._activeCount = 0
@@ -4555,6 +4601,32 @@ __modules["Containers/Hud"] = function()
 		Hud.syncKeybindVisibility()
 	end
 
+	local function applyEntryTypography(entry: any)
+		if Hud._keybindFontRole ~= nil then
+			Theme.registerFont(entry.nameLabel, Hud._keybindFontRole)
+		end
+		if Hud._keybindTextSize ~= nil then
+			Theme.setInstanceTextSize(entry.nameLabel, Hud._keybindTextSize, true)
+		end
+		if Hud._keybindKeycapFontRole ~= nil then
+			Theme.registerFont(entry.keycapLabel, Hud._keybindKeycapFontRole)
+			Theme.registerFont(entry.ghostBindLabel, Hud._keybindKeycapFontRole)
+		end
+		if Hud._keybindModeFontRole ~= nil then
+			Theme.registerFont(entry.modeLabel, Hud._keybindModeFontRole)
+		end
+		if Hud._keybindKeycapTextSize ~= nil then
+			Theme.setInstanceTextSize(entry.keycapLabel, Hud._keybindKeycapTextSize, true)
+		end
+		if Hud._keybindModeTextSize ~= nil then
+			Theme.setInstanceTextSize(entry.modeLabel, Hud._keybindModeTextSize, true)
+		end
+		local ghostSize = resolveGhostBindTextSize()
+		if ghostSize ~= nil then
+			Theme.setInstanceTextSize(entry.ghostBindLabel, ghostSize, true)
+		end
+	end
+
 	function Hud.configureKeybindList(config: Types.KeybindListConfig)
 		local styleChanged = false
 		local rowsChanged = false
@@ -4593,25 +4665,47 @@ __modules["Containers/Hud"] = function()
 			Hud._keybindAccentColor = config.AccentColor
 			applyKeybindAccentColor()
 		end
+		local entryTypographyDirty = false
 		if config.FontRole ~= nil then
 			Hud._keybindFontRole = config.FontRole
 			if Hud._emptyLabel then
 				Theme.registerFont(Hud._emptyLabel, config.FontRole)
 			end
-			for _, entry in Registry.keybindHudEntries do
-				Theme.registerFont(entry.nameLabel, config.FontRole)
-			end
+			entryTypographyDirty = true
 		end
-		if config.TextSize ~= nil then
+		if type(config.TextSize) == "number" and config.TextSize == config.TextSize then
 			Hud._keybindTextSize = config.TextSize
 			if Hud._emptyLabel then
 				Theme.setInstanceTextSize(Hud._emptyLabel, config.TextSize, true)
 				syncEmptyLabelHeight()
 			end
-			for _, entry in Registry.keybindHudEntries do
-				Theme.setInstanceTextSize(entry.nameLabel, config.TextSize, true)
-			end
+			entryTypographyDirty = true
 			rowsChanged = true
+		end
+		if config.KeycapFontRole ~= nil then
+			Hud._keybindKeycapFontRole = config.KeycapFontRole
+			entryTypographyDirty = true
+			rowsChanged = true
+		end
+		if config.ModeFontRole ~= nil then
+			Hud._keybindModeFontRole = config.ModeFontRole
+			entryTypographyDirty = true
+			rowsChanged = true
+		end
+		if type(config.KeycapTextSize) == "number" and config.KeycapTextSize == config.KeycapTextSize then
+			Hud._keybindKeycapTextSize = config.KeycapTextSize
+			entryTypographyDirty = true
+			rowsChanged = true
+		end
+		if type(config.ModeTextSize) == "number" and config.ModeTextSize == config.ModeTextSize then
+			Hud._keybindModeTextSize = config.ModeTextSize
+			entryTypographyDirty = true
+			rowsChanged = true
+		end
+		if entryTypographyDirty then
+			for _, entry in Registry.keybindHudEntries do
+				applyEntryTypography(entry)
+			end
 		end
 		if config.HeaderTextSize ~= nil then
 			if Hud._tacticalHeaderTitle and Theme.setInstanceTextSize(Hud._tacticalHeaderTitle, config.HeaderTextSize, true) then
@@ -4810,12 +4904,7 @@ __modules["Containers/Hud"] = function()
 			lastModeName = "",
 		}
 		Registry.keybindHudEntries[keyPicker] = entry
-		if Hud._keybindFontRole ~= nil then
-			Theme.registerFont(nameLabel, Hud._keybindFontRole)
-		end
-		if Hud._keybindTextSize ~= nil then
-			Theme.setInstanceTextSize(nameLabel, Hud._keybindTextSize, true)
-		end
+		applyEntryTypography(entry)
 
 		applyRowActiveColors(entry)
 		applyRowStyle(entry)
@@ -9305,6 +9394,21 @@ __modules["Containers/Window"] = function()
 		}, {
 			BackgroundColor3 = "BgCanvas",
 		}) :: Frame
+
+		-- Keeps Roblox's cursor unlocked in first-person / LockCenter camera games while the UI is open.
+		local modalButton = Theme.create("TextButton", {
+			Name = "ModalUnlocker",
+			Size = UDim2.fromOffset(0, 0),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Text = "",
+			Active = false,
+			Selectable = false,
+			Visible = true,
+			Modal = false,
+			ZIndex = 0,
+			Parent = screenGui,
+		}) :: TextButton
 		Common.addStroke(mainFrame, "BorderSubtle", 1)
 		Theme.registerSurface(mainFrame, { BackgroundTransparency = "WindowTransparency" })
 		local _, mainSpecularGradient = Common.addSpecularTopLine(mainFrame, "AccentPrimary", Registry.zLayers.StickyHeader + 2)
@@ -10310,6 +10414,160 @@ __modules["Containers/Window"] = function()
 			end)
 		end
 
+		local cursorState = {
+			enabled = config.CustomCursor ~= false,
+			active = false,
+			hasSavedMouseIcon = false,
+			savedMouseIconEnabled = true,
+			cachedAccentColor = nil :: Color3?,
+			cachedBgCanvas = nil :: Color3?,
+			cachedOutlineColor = nil :: Color3?,
+			lastMouseX = -1,
+			lastMouseY = -1,
+			fill = nil :: any,
+			outline = nil :: any,
+			connection = nil :: RBXScriptConnection?,
+		}
+
+		local function ensureCursorDrawings(): boolean
+			if cursorState.fill ~= nil and cursorState.outline ~= nil then
+				return true
+			end
+			local fill = Services.createDrawing("Triangle")
+			if fill == nil then
+				return false
+			end
+			local outline = Services.createDrawing("Triangle")
+			if outline == nil then
+				Services.destroyDrawing(fill)
+				return false
+			end
+
+			fill.Thickness = 1
+			fill.Filled = true
+			fill.Transparency = 1
+			fill.ZIndex = 1000
+			fill.Visible = false
+
+			outline.Thickness = 1
+			outline.Filled = false
+			outline.Transparency = 1
+			outline.ZIndex = 1001
+			outline.Visible = false
+
+			cursorState.fill = fill
+			cursorState.outline = outline
+			return true
+		end
+
+		local function updateCursorFrame()
+			if not cursorState.active or Registry.isUnloaded or screenGui.Parent == nil then
+				return
+			end
+			local userInput = Services.UserInputService
+			if userInput.MouseIconEnabled then
+				userInput.MouseIconEnabled = false
+			end
+
+			local fill = cursorState.fill
+			local outline = cursorState.outline
+			local accentColor = Theme.Current.AccentPrimary
+			if cursorState.cachedAccentColor ~= accentColor then
+				cursorState.cachedAccentColor = accentColor
+				fill.Color = accentColor
+			end
+			local bgCanvas = Theme.Current.BgCanvas
+			if cursorState.cachedBgCanvas ~= bgCanvas or cursorState.cachedOutlineColor == nil then
+				cursorState.cachedBgCanvas = bgCanvas
+				local outlineColor = Theme.getColor("BorderOuter")
+				cursorState.cachedOutlineColor = outlineColor
+				outline.Color = outlineColor
+			end
+
+			local mousePos = userInput:GetMouseLocation()
+			local mouseX = mousePos.X
+			local mouseY = mousePos.Y
+			if cursorState.lastMouseX ~= mouseX or cursorState.lastMouseY ~= mouseY or not fill.Visible then
+				cursorState.lastMouseX = mouseX
+				cursorState.lastMouseY = mouseY
+				local pointA = Vector2.new(mouseX, mouseY)
+				local pointB = Vector2.new(mouseX + 16, mouseY + 6)
+				local pointC = Vector2.new(mouseX + 6, mouseY + 16)
+				fill.PointA = pointA
+				fill.PointB = pointB
+				fill.PointC = pointC
+				outline.PointA = pointA
+				outline.PointB = pointB
+				outline.PointC = pointC
+			end
+			if not fill.Visible then
+				fill.Visible = true
+			end
+			if not outline.Visible then
+				outline.Visible = true
+			end
+		end
+
+		local function stopCursorLoop()
+			cursorState.active = false
+			cursorState.lastMouseX = -1
+			cursorState.lastMouseY = -1
+			if cursorState.connection ~= nil then
+				cursorState.connection:Disconnect()
+				cursorState.connection = nil
+			end
+			if cursorState.fill ~= nil then
+				cursorState.fill.Visible = false
+			end
+			if cursorState.outline ~= nil then
+				cursorState.outline.Visible = false
+			end
+		end
+
+		local function syncMouseAndCursor(isOpen: boolean)
+			modalButton.Modal = isOpen
+
+			if not isOpen then
+				stopCursorLoop()
+				if cursorState.hasSavedMouseIcon then
+					Services.UserInputService.MouseIconEnabled = cursorState.savedMouseIconEnabled
+					cursorState.hasSavedMouseIcon = false
+				end
+				return
+			end
+
+			if not cursorState.hasSavedMouseIcon then
+				cursorState.savedMouseIconEnabled = Services.UserInputService.MouseIconEnabled == true
+				cursorState.hasSavedMouseIcon = true
+			end
+
+			if cursorState.enabled and ensureCursorDrawings() then
+				cursorState.active = true
+				if cursorState.connection == nil then
+					cursorState.connection = Services.RunService.RenderStepped:Connect(updateCursorFrame)
+				end
+				updateCursorFrame()
+			else
+				stopCursorLoop()
+				Services.UserInputService.MouseIconEnabled = true
+			end
+		end
+
+		table.insert(Registry.unloadCallbacks, function()
+			syncMouseAndCursor(false)
+			Services.destroyDrawing(cursorState.fill)
+			Services.destroyDrawing(cursorState.outline)
+			cursorState.fill = nil
+			cursorState.outline = nil
+		end)
+
+		function windowObject:SetCustomCursor(enabled: boolean)
+			cursorState.enabled = enabled == true
+			if windowObject.IsOpen then
+				syncMouseAndCursor(true)
+			end
+		end
+
 		function windowObject:SetVisible(visible: boolean)
 			local nextOpen = visible == true
 			windowObject.IsOpen = nextOpen
@@ -10318,6 +10576,7 @@ __modules["Containers/Window"] = function()
 			Registry.cancelTween(showcase.animDrive)
 			Hud.syncKeybindVisibility()
 			syncBlurEffect()
+			syncMouseAndCursor(nextOpen)
 
 			if nextOpen then
 				if isBackdropDimEnabled then
