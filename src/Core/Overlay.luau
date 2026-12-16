@@ -101,11 +101,17 @@ function Overlay.closeActivePopover(exceptContainer: GuiObject?)
 	active.close()
 end
 
-function Overlay.registerPopover(container: GuiObject, closeFn: () -> (), anchor: GuiObject?)
+function Overlay.registerPopover(
+	container: GuiObject,
+	closeFn: () -> (),
+	anchor: GuiObject?,
+	anchorButton: Enum.UserInputType?
+)
 	Overlay.closeActivePopover(container)
 	Registry.activePopover = {
 		container = container,
 		anchor = anchor,
+		anchorButton = anchorButton,
 		close = closeFn,
 	}
 end
@@ -333,9 +339,10 @@ function Overlay.init(screenGui: ScreenGui)
 		then
 			local active = Registry.activePopover
 			if active and active.container.Parent ~= nil and active.container.Visible then
-				-- Skip closing on MouseButton1 press over the anchor trigger so its click handler toggles cleanly.
+				-- Skip closing on matching MouseButton press over the anchor trigger so its click handler toggles cleanly.
 				local insideContainer = isPointInsideGui(input.Position, active.container)
-				local insideTriggerAnchor = input.UserInputType == Enum.UserInputType.MouseButton1
+				local matchesAnchorButton = active.anchorButton == nil or input.UserInputType == active.anchorButton
+				local insideTriggerAnchor = matchesAnchorButton
 					and active.anchor ~= nil
 					and active.anchor.Parent ~= nil
 					and isPointInsideGui(input.Position, active.anchor)

@@ -17,6 +17,7 @@ export type KeybindEntry = {
 export type ActivePopover = {
 	container: GuiObject,
 	anchor: GuiObject?,
+	anchorButton: Enum.UserInputType?,
 	close: () -> (),
 }
 
