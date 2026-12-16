@@ -4802,6 +4802,8 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 			end
 		end
 		assertTrue(modalBtn ~= nil and modalBtn.ClassName == "TextButton", "Expected ModalUnlocker TextButton under ScreenGui")
+		assertTrue(winMouse.MainFrame.Active, "MainWindow should set Active = true to sink pointer holds over the menu")
+		assertFalse(modalBtn.Active, "ModalUnlocker must stay Active = false")
 		assertFalse(modalBtn.Modal, "ModalUnlocker.Modal should start false when AutoShow = false")
 		assertEqual(#createdDrawings, 0, "Closed window should not allocate cursor Drawings lazily until opened")
 
@@ -4914,6 +4916,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		swatchBtn.MouseButton1Click:Fire()
 		local pickerPopup1 = findActiveColorPickerPopover()
 		assertTrue(pickerPopup1 ~= nil, "Clicking ColorPicker swatch should open picker popup")
+		assertTrue(pickerPopup1.Active, "ColorPicker popover should set Active = true to sink right-click holds")
 
 		keyBtn.MouseButton1Click:Fire()
 		assertTrue(pickerPopup1.Destroyed, "Clicking KeyPicker must close an already-open ColorPicker popup")
@@ -4932,6 +4935,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 			return c.ClassName == "Frame" and not c.Destroyed and findDescendantLocal(c, function(inner) return inner.ClassName == "TextButton" and inner.Text == "toggle" end) ~= nil
 		end)
 		assertTrue(modePopup ~= nil, "Right-clicking KeyPicker should open KeyPicker mode menu")
+		assertTrue(modePopup.Active, "KeyPicker mode popover should set Active = true to sink right-click holds")
 
 		-- Re-right-clicking KeyPicker (InputBegan + MouseButton2Click) toggles mode menu closed cleanly
 		modePopup.AbsolutePosition = { X = 0, Y = 50 }
