@@ -497,6 +497,7 @@ local serviceInstances: { [string]: any } = {
 		ChildRemoved = makeSignal(),
 	},
 	UserInputService = {
+		MouseIconEnabled = true,
 		InputBegan = makeSignal(),
 		InputChanged = makeSignal(),
 		InputEnded = makeSignal(),
@@ -4521,6 +4522,55 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Left, "CenterHeader = false should restore Left alignment")
 		assertEqual(kbGhostLabel.TextXAlignment, env.Enum.TextXAlignment.Left, "CenterHeader = false should restore Left alignment on Ghost header")
 
+		assertEqual(kbRowKeycap.TextSize, 10, "Default KeycapLabel TextSize should be 10px")
+		assertEqual(kbRowMode.TextSize, 10, "Default ModeLabel TextSize should be 10px")
+		assertEqual(kbRowGhost.TextSize, 10, "Default GhostBindLabel TextSize should be 10px")
+
+		libCust:SetKeybindListConfig({
+			KeycapTextSize = 14,
+			ModeTextSize = 13,
+			KeycapFontRole = "PrimaryBold",
+			ModeFontRole = "PrimaryMedium",
+		})
+		assertEqual(kbRowKeycap.TextSize, 14, "KeycapTextSize should update KeycapLabel TextSize")
+		assertEqual(kbRowMode.TextSize, 13, "ModeTextSize should update ModeLabel TextSize")
+		assertEqual(kbRowGhost.TextSize, 14, "GhostBindLabel TextSize should follow max(KeycapTextSize, ModeTextSize)")
+		assertEqual(kbRowKeycap.FontFace, libCust.Theme.Fonts.PrimaryBold, "KeycapFontRole should update KeycapLabel FontFace")
+		assertEqual(kbRowMode.FontFace, libCust.Theme.Fonts.PrimaryMedium, "ModeFontRole should update ModeLabel FontFace")
+		assertEqual(kbRowGhost.FontFace, libCust.Theme.Fonts.PrimaryBold, "KeycapFontRole should update GhostBindLabel FontFace")
+		assertEqual(kbRowKeycap.Size.Y.Offset, 18, "KeycapLabel height should grow to 14 + 4 = 18px")
+		assertEqual(kbRowMode.Size.Y.Offset, 17, "ModeLabel height should grow to 13 + 4 = 17px")
+		assertEqual(kbRowName.Parent.Size.Y.Offset, 20, "Keybind row height should expand to 14 + 6 = 20px")
+
+		grp:AddLabel("Extra"):AddKeyPicker("ExtraKb", { Default = "MouseButton2", Mode = "Hold" })
+		local extraRow: any = nil
+		for _, child in kbBody:GetDescendants() do
+			if child.Name == "KeyRow_ExtraKb" then
+				extraRow = child
+				break
+			end
+		end
+		assertTrue(extraRow ~= nil, "Expected newly added keybind row in KeybindList")
+		local extraKeycap: any = nil
+		local extraMode: any = nil
+		local extraGhost: any = nil
+		for _, child in extraRow:GetDescendants() do
+			if child.Name == "KeycapLabel" then
+				extraKeycap = child
+			elseif child.Name == "ModeLabel" then
+				extraMode = child
+			elseif child.Name == "GhostBindLabel" then
+				extraGhost = child
+			end
+		end
+		assertEqual(extraKeycap.TextSize, 14, "Newly registered keybind should inherit KeycapTextSize")
+		assertEqual(extraMode.TextSize, 13, "Newly registered keybind should inherit ModeTextSize")
+		assertEqual(extraKeycap.FontFace, libCust.Theme.Fonts.PrimaryBold, "Newly registered keybind should inherit KeycapFontRole")
+		assertEqual(extraMode.FontFace, libCust.Theme.Fonts.PrimaryMedium, "Newly registered keybind should inherit ModeFontRole")
+		libCust:SetKeybindStyle("Ghost")
+		assertTrue(extraGhost.Size.X.Offset > 82, "GhostBindLabel width should expand beyond 82px for enlarged text")
+		libCust:SetKeybindStyle("Tactical")
+
 		-- Watermark defaults stay untouched (11px, 20px height, Left, AutomaticSize.X) and customize cleanly via applyWatermarkStyle
 		local wmFrame = libCust.WatermarkFrame
 		local wmInner: any = nil
@@ -4701,6 +4751,126 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		sg2.AbsoluteSize = env.Vector2.new(3840, 2160)
 		assertEqual(winScale2.Scale, 1, "AutoScale = false should keep WindowScale at 1.0 even on 4K")
 		libScaleOff:Unload()
+	end)
+
+	test("unlocks first-person mouse via Modal and renders Devoid-themed Linoria Drawing cursor with clean restore/teardown", function()
+		local createdDrawings: { any } = {}
+		local prevDrawing = env.Drawing
+		local prevGetMouseLocation = serviceInstances.UserInputService.GetMouseLocation
+		local prevMouseIconEnabled = serviceInstances.UserInputService.MouseIconEnabled
+
+		local currentMousePos = { X = 120, Y = 240 }
+		serviceInstances.UserInputService.GetMouseLocation = function()
+			return currentMousePos
+		end
+		serviceInstances.UserInputService.MouseIconEnabled = false
+
+		env.Drawing = {
+			new = function(kind: string)
+				local obj = {
+					Kind = kind,
+					Visible = false,
+					Filled = false,
+					Thickness = 1,
+					Transparency = 1,
+					ZIndex = 1,
+					Color = env.Color3.new(0, 0, 0),
+					PointA = env.Vector2.zero,
+					PointB = env.Vector2.zero,
+					PointC = env.Vector2.zero,
+					Destroyed = false,
+					Destroy = function(self)
+						self.Destroyed = true
+					end,
+				}
+				table.insert(createdDrawings, obj)
+				return obj
+			end,
+		}
+
+		local libMouse = loadDevoidBundle(env)
+		local winMouse = libMouse:CreateWindow({
+			Title = "MouseUnlock",
+			AutoShow = false,
+			FlipAnimation = false,
+		})
+		local modalBtn: any = nil
+		for child in winMouse.MainFrame.Parent._children do
+			if child.Name == "ModalUnlocker" then
+				modalBtn = child
+				break
+			end
+		end
+		assertTrue(modalBtn ~= nil and modalBtn.ClassName == "TextButton", "Expected ModalUnlocker TextButton under ScreenGui")
+		assertFalse(modalBtn.Modal, "ModalUnlocker.Modal should start false when AutoShow = false")
+		assertEqual(#createdDrawings, 0, "Closed window should not allocate cursor Drawings lazily until opened")
+
+		winMouse:SetVisible(true)
+		assertTrue(modalBtn.Modal, "ModalUnlocker.Modal should be true while window is open")
+		assertEqual(#createdDrawings, 2, "Opening window should allocate fill and outline Triangle Drawings")
+		local fillCursor = createdDrawings[1]
+		local outlineCursor = createdDrawings[2]
+		assertTrue(fillCursor.Filled and fillCursor.Visible, "Cursor fill Triangle should be filled and visible")
+		assertFalse(outlineCursor.Filled, "Cursor outline Triangle should be unfilled")
+		assertTrue(outlineCursor.Visible, "Cursor outline Triangle should be visible")
+		assertEqual(fillCursor.Color, libMouse.Theme.Current.AccentPrimary, "Cursor fill should match Devoid AccentPrimary")
+		assertEqual(outlineCursor.Color, libMouse.Theme.getColor("BorderOuter"), "Cursor outline should match Devoid BorderOuter")
+		assertEqual(fillCursor.PointA.X, 120, "Cursor PointA X should track GetMouseLocation")
+		assertEqual(fillCursor.PointA.Y, 240, "Cursor PointA Y should track GetMouseLocation")
+		assertEqual(fillCursor.PointB.X, 136, "Cursor PointB X should offset +16")
+		assertEqual(fillCursor.PointB.Y, 246, "Cursor PointB Y should offset +6")
+		assertEqual(fillCursor.PointC.X, 126, "Cursor PointC X should offset +6")
+		assertEqual(fillCursor.PointC.Y, 256, "Cursor PointC Y should offset +16")
+		assertFalse(serviceInstances.UserInputService.MouseIconEnabled, "Native MouseIconEnabled should stay hidden while custom Drawing cursor renders")
+
+		-- Switching Devoid theme updates cursor colors live on RenderStepped
+		local emeraldAccent = env.Color3.fromRGB(52, 211, 153)
+		local lightCanvas = env.Color3.fromRGB(220, 224, 230)
+		libMouse:RegisterThemePreset("CursorEmerald", {
+			BgCanvas = lightCanvas,
+			AccentPrimary = emeraldAccent,
+		})
+		libMouse.ThemeManager:ApplyPreset("CursorEmerald")
+		currentMousePos = { X = 300, Y = 400 }
+		serviceInstances.RunService.RenderStepped:Fire(1 / 60)
+		assertEqual(fillCursor.Color, emeraldAccent, "Cursor fill should track active Devoid AccentPrimary")
+		local expectedEmeraldOutline = libMouse.Theme.getColor("BorderOuter")
+		assertAlmostEqual(outlineCursor.Color.R, expectedEmeraldOutline.R, 0.001, "Cursor outline R should track active Devoid BorderOuter")
+		assertAlmostEqual(outlineCursor.Color.G, expectedEmeraldOutline.G, 0.001, "Cursor outline G should track active Devoid BorderOuter")
+		assertAlmostEqual(outlineCursor.Color.B, expectedEmeraldOutline.B, 0.001, "Cursor outline B should track active Devoid BorderOuter")
+		assertEqual(outlineCursor.PointA.X, 300, "Cursor outline PointA should follow updated mouse location")
+
+		-- Disabling custom cursor keeps Modal free and enables native MouseIconEnabled
+		winMouse:SetCustomCursor(false)
+		assertTrue(modalBtn.Modal, "ModalUnlocker should remain true when CustomCursor is disabled while open")
+		assertFalse(fillCursor.Visible, "Cursor fill should hide when CustomCursor = false")
+		assertFalse(outlineCursor.Visible, "Cursor outline should hide when CustomCursor = false")
+		assertTrue(serviceInstances.UserInputService.MouseIconEnabled, "Native MouseIconEnabled should enable when CustomCursor = false")
+
+		-- Re-enable custom cursor, then close window and verify full restore
+		winMouse:SetCustomCursor(true)
+		assertTrue(fillCursor.Visible, "Re-enabling CustomCursor should show cursor fill")
+		winMouse:SetVisible(false)
+		assertFalse(modalBtn.Modal, "Closing window should release ModalUnlocker.Modal")
+		assertFalse(fillCursor.Visible, "Closing window should hide cursor fill")
+		assertFalse(outlineCursor.Visible, "Closing window should hide cursor outline")
+		assertFalse(serviceInstances.UserInputService.MouseIconEnabled, "Closing window should restore original MouseIconEnabled (false)")
+
+		-- Moving mouse after close must not re-show cursor
+		currentMousePos = { X = 50, Y = 50 }
+		serviceInstances.RunService.RenderStepped:Fire(1 / 60)
+		assertFalse(fillCursor.Visible, "RenderStepped while closed must not re-show cursor")
+
+		-- Re-open then Unload while open must restore MouseIconEnabled and destroy Drawings
+		winMouse:SetVisible(true)
+		assertTrue(modalBtn.Modal, "Re-opening window should re-enable ModalUnlocker")
+		libMouse:Unload()
+		assertTrue(fillCursor.Destroyed and outlineCursor.Destroyed, "Unload must destroy both cursor Drawing triangles")
+		assertFalse(serviceInstances.UserInputService.MouseIconEnabled, "Unload while open must restore original MouseIconEnabled")
+
+		env.Drawing = prevDrawing
+		serviceInstances.UserInputService.GetMouseLocation = prevGetMouseLocation
+		serviceInstances.UserInputService.MouseIconEnabled = prevMouseIconEnabled
 	end)
 end)
 
