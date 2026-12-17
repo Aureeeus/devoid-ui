@@ -2038,11 +2038,11 @@ __modules["Components/Common"] = function()
 		return math.max(minHeight, textSize + padding)
 	end
 
-	-- Matches Groupbox notched-header top clearance so side-by-side Groupbox and Tabbox surfaces align on the same Y baseline.
-	function Common.computeGroupTopPadding(headerTextSize: number?): number
-		local resolvedTextSize = headerTextSize or Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
-		local headerHeight = Common.computeLineHeight(resolvedTextSize, 4, 18)
-		return math.max(8, math.floor(headerHeight / 2) - 1)
+	-- Single source of truth for Groupbox and Tabbox top clearance so paired columns align on the same Y baseline.
+	function Common.computeGroupHeaderMetrics(headerTextSize: number): (number, number)
+		local headerHeight = Common.computeLineHeight(headerTextSize, 4, 18)
+		local topPadding = math.max(8, math.floor(headerHeight / 2) - 1)
+		return headerHeight, topPadding
 	end
 
 	function Common.setRowVisible(target: GuiObject, visible: boolean): boolean
@@ -8296,7 +8296,7 @@ __modules["Containers/Groupbox"] = function()
 
 		local body = Theme.create("Frame", {
 			Name = "Body",
-			Position = UDim2.fromOffset(0, 11),
+			Position = UDim2.fromOffset(0, 0),
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
@@ -8308,14 +8308,13 @@ __modules["Containers/Groupbox"] = function()
 
 		local lastHeaderHeight = -1
 		local function syncGroupboxHeaderSpacing()
-			local headerHeight = Common.computeLineHeight(headerTitle.TextSize, 4, 18)
+			local headerHeight, topPadding = Common.computeGroupHeaderMetrics(headerTitle.TextSize)
 			if headerHeight == lastHeaderHeight then
 				return
 			end
 			lastHeaderHeight = headerHeight
-			local halfHeight = math.floor(headerHeight / 2)
-			boxPadding.PaddingTop = UDim.new(0, Common.computeGroupTopPadding(headerTitle.TextSize))
-			body.Position = UDim2.fromOffset(0, halfHeight + 2)
+			boxPadding.PaddingTop = UDim.new(0, topPadding)
+			body.Position = UDim2.fromOffset(0, math.floor(headerHeight / 2) + 2)
 		end
 		syncGroupboxHeaderSpacing()
 		Theme.registerTextLayoutCallback(boxInner, syncGroupboxHeaderSpacing)
@@ -8378,7 +8377,7 @@ __modules["Containers/Tabbox"] = function()
 		local tabStrip = Theme.create("Frame", {
 			Name = "TabStrip",
 			Position = UDim2.fromOffset(2, headerTopOffset),
-			Size = UDim2.new(1, -4, 0, 22),
+			Size = UDim2.new(1, -4, 0, 0),
 			BackgroundTransparency = 1,
 			ZIndex = Registry.zLayers.Base + 2,
 			Parent = boxInner,
@@ -8395,19 +8394,14 @@ __modules["Containers/Tabbox"] = function()
 		local lastStripHeight = -1
 
 		local function syncTabboxLayout()
-			local nextTopPadding = Common.computeGroupTopPadding()
+			local headerTextSize = Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
+			local _, nextTopPadding = Common.computeGroupHeaderMetrics(headerTextSize)
 			if nextTopPadding ~= lastTopPadding then
 				lastTopPadding = nextTopPadding
 				boxPadding.PaddingTop = UDim.new(0, nextTopPadding)
 			end
 
-			local maxTextSize = if #subtabOrder > 0 then 0 else Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
-			for _, subtab in subtabOrder do
-				if subtab.HeaderButton.TextSize > maxTextSize then
-					maxTextSize = subtab.HeaderButton.TextSize
-				end
-			end
-			local stripHeight = Common.computeLineHeight(maxTextSize, 8, 20)
+			local stripHeight = Common.computeLineHeight(headerTextSize, 8, 20)
 			if stripHeight == lastStripHeight then
 				return
 			end
@@ -8421,12 +8415,10 @@ __modules["Containers/Tabbox"] = function()
 		Theme.registerTextLayoutCallback(boxInner, syncTabboxLayout)
 
 		local function reflowHeaders()
-			local count = math.max(1, #subtabOrder)
-			local widthScale = 1 / count
+			local widthScale = 1 / #subtabOrder
 			for _, subtab in subtabOrder do
 				subtab.HeaderButton.Size = UDim2.new(widthScale, 0, 1, 0)
 			end
-			syncTabboxLayout()
 		end
 
 		function tabboxObject:AddTab(subName: string)
