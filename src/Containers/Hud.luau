@@ -19,20 +19,14 @@ local Hud = {
 	_watermarkRawText = "devoid",
 	_watermarkWidth = nil :: number?,
 	_watermarkTextAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
-	_keybindOuterStroke = nil :: UIStroke?,
-	_keybindInner = nil :: Frame?,
-	_ghostRail = nil :: Frame?,
-	_tacticalHeader = nil :: Frame?,
+	_keybindHeader = nil :: Frame?,
 	_keybindHeaderRule = nil :: Frame?,
-	_tacticalHeaderTitle = nil :: TextLabel?,
-	_ghostHeader = nil :: Frame?,
-	_ghostHeaderLabel = nil :: TextLabel?,
+	_keybindHeaderTitle = nil :: TextLabel?,
 	_keybindBody = nil :: Frame?,
 	_emptyLabel = nil :: TextLabel?,
 	_keybindDraggable = true,
 	_keybindLowercase = true,
 	_keybindRawTitle = "keybinds",
-	_keybindShowTopLine = true,
 	_keybindShowMode = true,
 	_keybindAccentColor = nil :: Color3?,
 	_keybindTextSize = nil :: number?,
@@ -136,35 +130,13 @@ local function formatKeybindTitle(rawTitle: string): string
 end
 
 local function refreshKeybindHeaderTitle()
-	local formatted = formatKeybindTitle(Hud._keybindRawTitle)
-	if Hud._ghostHeaderLabel then
-		Hud._ghostHeaderLabel.Text = formatted
-	end
-	if not Hud._tacticalHeaderTitle then
+	if not Hud._keybindHeaderTitle then
 		return
 	end
-	if Registry.keybindStyle == "Counter" and Hud._activeCount > 0 then
-		Hud._tacticalHeaderTitle.Text = string.format("%s · %d", formatted, Hud._activeCount)
-	else
-		Hud._tacticalHeaderTitle.Text = formatted
-	end
-end
-
-local function formatGhostBindText(keyName: string, modeName: string): string
-	if Hud._keybindShowMode then
-		return string.format("[%s] %s", keyName, modeName)
-	end
-	return "[" .. keyName .. "]"
+	Hud._keybindHeaderTitle.Text = formatKeybindTitle(Hud._keybindRawTitle)
 end
 
 local syncKeybindColumnWidths: (forceRefresh: boolean?) -> ()
-
-local function resolveGhostBindTextSize(): number?
-	if Hud._keybindKeycapTextSize ~= nil and Hud._keybindModeTextSize ~= nil then
-		return math.max(Hud._keybindKeycapTextSize, Hud._keybindModeTextSize)
-	end
-	return Hud._keybindKeycapTextSize or Hud._keybindModeTextSize
-end
 
 local function measureMonoTokenWidth(label: TextLabel, text: string, fontRole: string?): number
 	if text == "" then
@@ -200,17 +172,13 @@ local function measureMonoTokenWidth(label: TextLabel, text: string, fontRole: s
 end
 
 local function applyRowStyle(entry: any)
-	local isGhost = Registry.keybindStyle == "Ghost"
 	local showMode = Hud._keybindShowMode
 	local rowTextSize = math.max(
 		entry.nameLabel.TextSize,
 		entry.keycapLabel.TextSize,
-		entry.modeLabel.TextSize,
-		entry.ghostBindLabel.TextSize
+		entry.modeLabel.TextSize
 	)
-	local rowHeight = if isGhost
-		then Common.computeLineHeight(rowTextSize, 3, 15)
-		else Common.computeLineHeight(rowTextSize, 6, 18)
+	local rowHeight = Common.computeLineHeight(rowTextSize, 6, 18)
 
 	local modeWidth = if showMode then Hud._modeColumnWidth else 0
 	local keycapWidth = Hud._keycapColumnWidth
@@ -220,7 +188,6 @@ local function applyRowStyle(entry: any)
 	entry.row.Size = UDim2.new(1, 0, 0, rowHeight)
 	entry.row.BackgroundTransparency = 1
 	entry.rightMeta.Size = UDim2.fromOffset(rightMetaWidth, math.max(16, rowHeight - 2))
-	entry.rightMeta.Visible = not isGhost
 
 	local keycapHeight = Common.computeLineHeight(entry.keycapLabel.TextSize, 4, 14)
 	entry.keycapLabel.Position = UDim2.new(1, if showMode and modeWidth > 0 then -(modeWidth + 8) else 0, 0.5, 0)
@@ -229,24 +196,10 @@ local function applyRowStyle(entry: any)
 	local modeHeight = Common.computeLineHeight(entry.modeLabel.TextSize, 4, 14)
 	entry.modeLabel.Position = UDim2.new(1, 0, 0.5, 0)
 	entry.modeLabel.Size = UDim2.fromOffset(modeWidth, modeHeight)
-	entry.modeLabel.Visible = (not isGhost) and showMode
-
-	entry.ghostBindLabel.Visible = isGhost
-	if entry.lastKeyName ~= "" then
-		entry.ghostBindLabel.Text = formatGhostBindText(entry.lastKeyName, entry.lastModeName)
-	end
-
-	local ghostWidth = if showMode then 82 else 42
-	if isGhost and (entry.ghostBindLabel.TextSize > 10 or Hud._keybindKeycapFontRole ~= nil) then
-		local measuredGhost = measureMonoTokenWidth(entry.ghostBindLabel, entry.ghostBindLabel.Text, Hud._keybindKeycapFontRole)
-		ghostWidth = math.max(ghostWidth, measuredGhost + 4)
-	end
-	entry.ghostBindLabel.Size = UDim2.new(0, ghostWidth, 1, 0)
+	entry.modeLabel.Visible = showMode
 
 	entry.nameLabel.Position = UDim2.fromOffset(0, 0)
-	entry.nameLabel.Size = if isGhost
-		then UDim2.new(1, -(ghostWidth + 4), 1, 0)
-		else UDim2.new(1, -math.max(60, rightMetaWidth + 8), 1, 0)
+	entry.nameLabel.Size = UDim2.new(1, -math.max(60, rightMetaWidth + 8), 1, 0)
 end
 
 local function refreshAllRowStyles()
@@ -296,12 +249,10 @@ local function applyRowActiveColors(entry: any)
 		applyOptionalColor(entry.nameLabel, "TextColor3", customColor, "AccentPrimary")
 		applyOptionalColor(entry.keycapLabel, "TextColor3", customColor, "AccentPrimary")
 		Theme.register(entry.modeLabel, { TextColor3 = "TextSecondary" })
-		applyOptionalColor(entry.ghostBindLabel, "TextColor3", customColor, "AccentHover")
 	else
 		Theme.register(entry.nameLabel, { TextColor3 = "TextMuted" })
 		Theme.register(entry.keycapLabel, { TextColor3 = "TextMuted" })
 		Theme.register(entry.modeLabel, { TextColor3 = "TextMuted" })
-		Theme.register(entry.ghostBindLabel, { TextColor3 = "TextMuted" })
 	end
 end
 
@@ -310,80 +261,32 @@ local function applyKeybindAccentColor()
 	if Hud._keybindHeaderRule then
 		applyOptionalColor(Hud._keybindHeaderRule, "BackgroundColor3", customColor, "AccentPrimary")
 	end
-	if Hud._ghostRail then
-		applyOptionalColor(Hud._ghostRail, "BackgroundColor3", customColor, "AccentPrimary")
-	end
 	for _, entry in Registry.keybindHudEntries do
 		applyRowActiveColors(entry)
 	end
 end
 
-function Hud.applyKeybindStyle()
-	local keybindOuter = Registry.keybindFrame
-	local keybindInner = Hud._keybindInner
-	if not keybindOuter or not keybindInner then
+function Hud.applyKeybindHeaderLayout()
+	if not Registry.keybindFrame then
 		return
 	end
 
-	local isGhost = Registry.keybindStyle == "Ghost"
-	if Hud._keybindOuterStroke then
-		Hud._keybindOuterStroke.Enabled = not isGhost
+	local ruleThickness = Common.HEADER_RULE_THICKNESS
+	local titleSize = if Hud._keybindHeaderTitle then Hud._keybindHeaderTitle.TextSize else 10
+	local headerHeight = Common.computeLineHeight(titleSize, 10, 20)
+	if Hud._keybindHeader then
+		Hud._keybindHeader.Size = UDim2.new(1, 0, 0, headerHeight)
 	end
-	if isGhost then
-		Theme.unbindSurface(keybindInner)
-		keybindInner.BorderSizePixel = 0
-		keybindInner.BackgroundTransparency = 0.28
-		Theme.register(keybindInner, {
-			BackgroundColor3 = "BgCanvas",
-			BorderColor3 = "BorderStrong",
-		})
-	else
-		keybindInner.BorderSizePixel = 1
-		Theme.register(keybindInner, {
-			BackgroundColor3 = "BgSurface",
-			BorderColor3 = "BorderStrong",
-		})
-		Theme.registerSurface(keybindInner, { BackgroundTransparency = "SurfaceTransparency" })
-	end
-
-	if Hud._ghostRail then
-		Hud._ghostRail.Visible = isGhost
-	end
-	local showTopLine = Hud._keybindShowTopLine
-	local tacticalTitleSize = if Hud._tacticalHeaderTitle then Hud._tacticalHeaderTitle.TextSize else 10
-	local tacticalHeaderHeight = Common.computeLineHeight(
-		tacticalTitleSize,
-		if showTopLine then 10 else 8,
-		if showTopLine then 20 else 18
-	)
-	local ghostTitleSize = if Hud._ghostHeaderLabel then Hud._ghostHeaderLabel.TextSize else 9
-	local ghostHeaderHeight = Common.computeLineHeight(ghostTitleSize, 7, 16)
-	if Hud._tacticalHeader then
-		Hud._tacticalHeader.Visible = not isGhost
-		Hud._tacticalHeader.Size = UDim2.new(1, 0, 0, tacticalHeaderHeight)
-	end
-	if Hud._keybindHeaderRule then
-		Hud._keybindHeaderRule.Visible = showTopLine
-	end
-	local headerAlignment = Hud._keybindHeaderAlignment
-	if Hud._tacticalHeaderTitle then
-		Hud._tacticalHeaderTitle.TextXAlignment = headerAlignment
-		Hud._tacticalHeaderTitle.Position = UDim2.fromOffset(8, if showTopLine then 2 else 0)
-		Hud._tacticalHeaderTitle.Size = UDim2.new(1, -16, 0, tacticalHeaderHeight - (if showTopLine then 3 else 1))
-	end
-	if Hud._ghostHeader then
-		Hud._ghostHeader.Visible = isGhost
-		Hud._ghostHeader.Size = UDim2.new(1, 0, 0, ghostHeaderHeight)
-	end
-	if Hud._ghostHeaderLabel then
-		Hud._ghostHeaderLabel.TextXAlignment = headerAlignment
+	if Hud._keybindHeaderTitle then
+		Hud._keybindHeaderTitle.TextXAlignment = Hud._keybindHeaderAlignment
+		Hud._keybindHeaderTitle.Position = UDim2.fromOffset(8, ruleThickness)
+		Hud._keybindHeaderTitle.Size = UDim2.new(1, -16, 0, headerHeight - (ruleThickness + 1))
 	end
 	if Hud._keybindBody then
-		Hud._keybindBody.Position = UDim2.fromOffset(0, if isGhost then ghostHeaderHeight else (tacticalHeaderHeight + 1))
+		Hud._keybindBody.Position = UDim2.fromOffset(0, headerHeight + 1)
 	end
 
 	refreshKeybindHeaderTitle()
-	refreshAllRowStyles()
 end
 
 function Hud.syncKeybindVisibility()
@@ -410,20 +313,14 @@ function Hud.reset()
 	Hud._watermarkRawText = "devoid"
 	Hud._watermarkWidth = nil
 	Hud._watermarkTextAlignment = Enum.TextXAlignment.Left
-	Hud._keybindOuterStroke = nil
-	Hud._keybindInner = nil
-	Hud._ghostRail = nil
-	Hud._tacticalHeader = nil
+	Hud._keybindHeader = nil
 	Hud._keybindHeaderRule = nil
-	Hud._tacticalHeaderTitle = nil
-	Hud._ghostHeader = nil
-	Hud._ghostHeaderLabel = nil
+	Hud._keybindHeaderTitle = nil
 	Hud._keybindBody = nil
 	Hud._emptyLabel = nil
 	Hud._keybindDraggable = true
 	Hud._keybindLowercase = Registry.lowercaseText
 	Hud._keybindRawTitle = "keybinds"
-	Hud._keybindShowTopLine = true
 	Hud._keybindShowMode = true
 	Hud._keybindAccentColor = nil
 	Hud._keybindTextSize = nil
@@ -517,72 +414,78 @@ function Hud.init(hudLayer: Frame)
 		return Hud._watermarkDraggable
 	end)
 
-	-- KeybindList: darker BgCanvas header chrome (10px Mono TextMuted) over BgSurface body (12px Primary active rows).
-	local keybindOuter, keybindInner, keybindOuterStroke = Common.createSurfaceBox(
-		hudLayer,
-		UDim2.fromOffset(210, 0),
-		UDim2.new(0, 12, 0.40, 0),
-		"BgSurface",
-		Registry.zLayers.Hud
-	)
-	keybindOuter.Name = "KeybindList"
-	keybindOuter.AutomaticSize = Enum.AutomaticSize.Y
-	keybindOuter.Visible = false
-	keybindInner.Size = UDim2.fromScale(1, 0)
-	keybindInner.AutomaticSize = Enum.AutomaticSize.Y
-	keybindInner.ClipsDescendants = true
-
-	local ghostRail = Theme.create("Frame", {
-		Name = "GhostRail",
-		Size = UDim2.new(0, 1, 1, 0),
+	-- KeybindList: borderless inner frame with explicit 3-sided BorderStrong edges starting at Y = 2
+	-- so BorderMode.Inset never clips or covers the top 2px HeaderRule.
+	local keybindOuter = Theme.create("Frame", {
+		Name = "KeybindList",
+		Position = UDim2.new(0, 12, 0.40, 0),
+		Size = UDim2.fromOffset(210, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Visible = false,
-		ZIndex = Registry.zLayers.Hud + 3,
-		Parent = keybindInner,
-	}, {
-		BackgroundColor3 = "AccentPrimary",
+		ZIndex = Registry.zLayers.Hud,
+		Parent = hudLayer,
 	}) :: Frame
 
-	local tacticalHeader = Theme.create("Frame", {
+	local keybindOuterStroke = Theme.create("UIStroke", {
+		Thickness = 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = keybindOuter,
+	}, {
+		Color = "BorderOuter",
+	}) :: UIStroke
+
+	local keybindInner = Theme.create("Frame", {
+		Name = "KeybindInner",
+		Size = UDim2.fromScale(1, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		ZIndex = Registry.zLayers.Hud + 1,
+		Parent = keybindOuter,
+	}, {
+		BackgroundColor3 = "BgSurface",
+	}) :: Frame
+	Theme.registerSurface(keybindInner, { BackgroundTransparency = "SurfaceTransparency" })
+
+	local ruleThickness = Common.HEADER_RULE_THICKNESS
+	Common.addInnerBorders(keybindInner, ruleThickness, 0, Registry.zLayers.Hud + 4)
+
+	local keybindHeader = Theme.create("Frame", {
 		Name = "Header",
 		Position = UDim2.fromOffset(0, 0),
-		Size = UDim2.new(1, 0, 0, 20),
+		Size = UDim2.new(1, 0, 0, 0),
 		BorderSizePixel = 0,
 		ZIndex = Registry.zLayers.Hud + 2,
 		Parent = keybindInner,
 	}, {
 		BackgroundColor3 = "BgCanvas",
 	}) :: Frame
-	Theme.registerSurface(tacticalHeader, { BackgroundTransparency = "SurfaceTransparency" })
+	Theme.registerSurface(keybindHeader, { BackgroundTransparency = "SurfaceTransparency" })
 
-	local keybindHeaderRule = Theme.create("Frame", {
-		Name = "HeaderRule",
-		Position = UDim2.fromOffset(0, 0),
-		Size = UDim2.new(1, 0, 0, 2),
-		BorderSizePixel = 0,
-		BackgroundTransparency = 0,
-		ZIndex = Registry.zLayers.Hud + 3,
-		Parent = tacticalHeader,
-	}, {
-		BackgroundColor3 = "AccentPrimary",
-	}) :: Frame
+	local keybindHeaderRule = Common.addAccentRule(
+		keybindHeader,
+		"HeaderRule",
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, ruleThickness),
+		Registry.zLayers.Hud + 3
+	)
 
-	local tacticalTitle = Theme.create("TextLabel", {
+	local keybindHeaderTitle = Theme.create("TextLabel", {
 		Name = "HeaderTitle",
-		Position = UDim2.fromOffset(8, 2),
-		Size = UDim2.new(1, -16, 0, 17),
 		BackgroundTransparency = 1,
 		Text = "keybinds",
 		TextSize = 10,
 		FontFace = Theme.Fonts.Mono,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		ZIndex = Registry.zLayers.Hud + 3,
-		Parent = tacticalHeader,
+		Parent = keybindHeader,
 	}, {
 		TextColor3 = "TextMuted",
 	}) :: TextLabel
-	Common.applyTextStroke(tacticalTitle)
-	Theme.registerFont(tacticalTitle, "Mono")
+	Common.applyTextStroke(keybindHeaderTitle)
+	Theme.registerFont(keybindHeaderTitle, "Mono")
 
 	Theme.create("Frame", {
 		Name = "HeaderDivider",
@@ -591,38 +494,13 @@ function Hud.init(hudLayer: Frame)
 		Size = UDim2.new(1, 0, 0, 1),
 		BorderSizePixel = 0,
 		ZIndex = Registry.zLayers.Hud + 3,
-		Parent = tacticalHeader,
+		Parent = keybindHeader,
 	}, {
 		BackgroundColor3 = "BorderSubtle",
 	})
 
-	local ghostHeader = Theme.create("Frame", {
-		Name = "GhostHeader",
-		Position = UDim2.fromOffset(0, 0),
-		Size = UDim2.new(1, 0, 0, 16),
-		BackgroundTransparency = 1,
-		Visible = false,
-		ZIndex = Registry.zLayers.Hud + 2,
-		Parent = keybindInner,
-	}) :: Frame
-	local ghostHeaderLabel = Theme.create("TextLabel", {
-		Position = UDim2.fromOffset(8, 0),
-		Size = UDim2.new(1, -16, 1, 0),
-		BackgroundTransparency = 1,
-		Text = "keybinds",
-		TextSize = 9,
-		FontFace = Theme.Fonts.Mono,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		ZIndex = Registry.zLayers.Hud + 2,
-		Parent = ghostHeader,
-	}, {
-		TextColor3 = "TextMuted",
-	}) :: TextLabel
-	Theme.registerFont(ghostHeaderLabel, "Mono")
-
 	local keybindBody = Theme.create("Frame", {
 		Name = "Body",
-		Position = UDim2.fromOffset(0, 21),
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
@@ -650,11 +528,8 @@ function Hud.init(hudLayer: Frame)
 	Common.applyTextStroke(emptyLabel)
 	Theme.registerFont(emptyLabel, "Mono")
 
-	Common.bindHoverHighlight(tacticalHeader, keybindOuterStroke, "AccentPrimary")
-	Common.makeDraggable(tacticalHeader, keybindOuter, function()
-		return Hud._keybindDraggable
-	end)
-	Common.makeDraggable(ghostHeader, keybindOuter, function()
+	Common.bindHoverHighlight(keybindHeader, keybindOuterStroke, "AccentPrimary")
+	Common.makeDraggable(keybindHeader, keybindOuter, function()
 		return Hud._keybindDraggable
 	end)
 
@@ -665,21 +540,16 @@ function Hud.init(hudLayer: Frame)
 	Hud._watermarkDot = watermarkDot
 	Hud._watermarkIcon = watermarkIcon
 	Hud._watermarkPadding = watermarkPadding
-	Hud._keybindOuterStroke = keybindOuterStroke
-	Hud._keybindInner = keybindInner
-	Hud._ghostRail = ghostRail
-	Hud._tacticalHeader = tacticalHeader
+	Hud._keybindHeader = keybindHeader
 	Hud._keybindHeaderRule = keybindHeaderRule
-	Hud._tacticalHeaderTitle = tacticalTitle
-	Hud._ghostHeader = ghostHeader
-	Hud._ghostHeaderLabel = ghostHeaderLabel
+	Hud._keybindHeaderTitle = keybindHeaderTitle
 	Hud._keybindBody = keybindBody
 	Hud._emptyLabel = emptyLabel
 
 	local function syncHudLayout()
 		Hud.applyWatermarkStyle()
 		syncEmptyLabelHeight()
-		Hud.applyKeybindStyle()
+		Hud.applyKeybindHeaderLayout()
 		syncKeybindColumnWidths(true)
 	end
 
@@ -792,13 +662,6 @@ function Hud.setKeybindListVisibility(visible: boolean)
 	Hud.syncKeybindVisibility()
 end
 
-function Hud.setKeybindStyle(style: Types.KeybindStyle)
-	if style == "Tactical" or style == "Ghost" or style == "Counter" then
-		Registry.keybindStyle = style
-		Hud.applyKeybindStyle()
-	end
-end
-
 function Hud.setKeybindAutoHide(enabled: boolean)
 	Registry.keybindAutoHideEmpty = enabled == true
 	Hud.syncKeybindVisibility()
@@ -813,7 +676,6 @@ local function applyEntryTypography(entry: any)
 	end
 	if Hud._keybindKeycapFontRole ~= nil then
 		Theme.registerFont(entry.keycapLabel, Hud._keybindKeycapFontRole)
-		Theme.registerFont(entry.ghostBindLabel, Hud._keybindKeycapFontRole)
 	end
 	if Hud._keybindModeFontRole ~= nil then
 		Theme.registerFont(entry.modeLabel, Hud._keybindModeFontRole)
@@ -823,10 +685,6 @@ local function applyEntryTypography(entry: any)
 	end
 	if Hud._keybindModeTextSize ~= nil then
 		Theme.setInstanceTextSize(entry.modeLabel, Hud._keybindModeTextSize, true)
-	end
-	local ghostSize = resolveGhostBindTextSize()
-	if ghostSize ~= nil then
-		Theme.setInstanceTextSize(entry.ghostBindLabel, ghostSize, true)
 	end
 end
 
@@ -849,13 +707,6 @@ function Hud.configureKeybindList(config: Types.KeybindListConfig)
 	if type(config.Width) == "number" and Registry.keybindFrame then
 		local clampedWidth = math.max(150, math.round(config.Width))
 		Registry.keybindFrame.Size = UDim2.fromOffset(clampedWidth, 0)
-	end
-	if config.ShowTopLine ~= nil then
-		local nextShowTopLine = config.ShowTopLine == true
-		if nextShowTopLine ~= Hud._keybindShowTopLine then
-			Hud._keybindShowTopLine = nextShowTopLine
-			styleChanged = true
-		end
 	end
 	if config.ShowMode ~= nil then
 		local nextShowMode = config.ShowMode == true
@@ -911,10 +762,7 @@ function Hud.configureKeybindList(config: Types.KeybindListConfig)
 		end
 	end
 	if config.HeaderTextSize ~= nil then
-		if Hud._tacticalHeaderTitle and Theme.setInstanceTextSize(Hud._tacticalHeaderTitle, config.HeaderTextSize, true) then
-			styleChanged = true
-		end
-		if Hud._ghostHeaderLabel and Theme.setInstanceTextSize(Hud._ghostHeaderLabel, config.HeaderTextSize, true) then
+		if Hud._keybindHeaderTitle and Theme.setInstanceTextSize(Hud._keybindHeaderTitle, config.HeaderTextSize, true) then
 			styleChanged = true
 		end
 	end
@@ -925,10 +773,8 @@ function Hud.configureKeybindList(config: Types.KeybindListConfig)
 			styleChanged = true
 		end
 	end
-	if config.Style ~= nil then
-		Hud.setKeybindStyle(config.Style)
-	elseif styleChanged then
-		Hud.applyKeybindStyle()
+	if styleChanged then
+		Hud.applyKeybindHeaderLayout()
 	end
 	if rowsChanged then
 		syncKeybindColumnWidths(true)
@@ -963,7 +809,6 @@ function Hud.updateKeybind(keyPicker: any)
 			entry.nameLabel.Text = displayName
 			entry.keycapLabel.Text = "[" .. keyName .. "]"
 			entry.modeLabel.Text = modeName
-			entry.ghostBindLabel.Text = formatGhostBindText(keyName, modeName)
 			signatureChanged = true
 		end
 	end
@@ -986,7 +831,6 @@ function Hud.updateKeybind(keyPicker: any)
 		entry.active = nextActive
 		Hud._activeCount += if nextActive then 1 else -1
 		applyRowActiveColors(entry)
-		refreshKeybindHeaderTitle()
 		Hud.syncKeybindVisibility()
 	end
 end
@@ -1005,8 +849,6 @@ function Hud.registerKeybind(keyPicker: any)
 		Visible = false,
 		ZIndex = Registry.zLayers.Hud + 2,
 		Parent = Hud._keybindBody,
-	}, {
-		BackgroundColor3 = "BgElevated",
 	}) :: Frame
 
 	local nameLabel = Theme.create("TextLabel", {
@@ -1073,33 +915,12 @@ function Hud.registerKeybind(keyPicker: any)
 	Common.applyTextStroke(modeLabel)
 	Theme.registerFont(modeLabel, "Mono")
 
-	local ghostBindLabel = Theme.create("TextLabel", {
-		Name = "GhostBindLabel",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(1, 0),
-		Size = UDim2.new(0, 82, 1, 0),
-		BackgroundTransparency = 1,
-		Text = "",
-		TextSize = 10,
-		FontFace = Theme.Fonts.Mono,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		Visible = false,
-		ZIndex = Registry.zLayers.Hud + 2,
-		Parent = rowFrame,
-	}, {
-		TextColor3 = "AccentHover",
-	}) :: TextLabel
-	Common.applyTextStroke(ghostBindLabel)
-	Theme.registerFont(ghostBindLabel, "Mono")
-
 	local entry = {
 		row = rowFrame,
 		nameLabel = nameLabel,
 		rightMeta = rightMeta,
 		keycapLabel = keycapLabel,
 		modeLabel = modeLabel,
-		ghostBindLabel = ghostBindLabel,
 		listed = false,
 		active = false,
 		lastRenderSignature = "",

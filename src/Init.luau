@@ -245,11 +245,6 @@ function Library:SetKeybindListVisibility(visible: boolean)
 	Hud.setKeybindListVisibility(visible)
 end
 
-function Library:SetKeybindStyle(style: Types.KeybindStyle)
-	ensureScreenGui()
-	Hud.setKeybindStyle(style)
-end
-
 function Library:SetKeybindAutoHide(enabled: boolean)
 	ensureScreenGui()
 	Hud.setKeybindAutoHide(enabled)

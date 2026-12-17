@@ -11,33 +11,14 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 	local displayTitle = Common.formatText(title)
 	local searchTitle = string.lower(title)
 
-	local boxOuter = Theme.create("Frame", {
-		Name = "Groupbox_" .. displayTitle,
-		LayoutOrder = layoutOrder,
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Base + 1,
-		Parent = parentColumn,
-	}) :: Frame
-	local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
-
-	local boxInner = Theme.create("Frame", {
-		Name = "BoxInner",
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BorderSizePixel = 0,
-		ClipsDescendants = false,
-		ZIndex = Registry.zLayers.Base + 1,
-		Parent = boxOuter,
-	}, {
-		BackgroundColor3 = "BgSurface",
-	}) :: Frame
-	Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
-
-	-- 3-sided borders (Left, Right, Bottom) leave the top edge open for the notched header.
-	Common.addContainerBorders(boxInner, Registry.zLayers.Base + 2, false)
+	local boxOuter, boxPadding, boxInner = Common.createBoxContainer(
+		parentColumn,
+		"Groupbox_" .. displayTitle,
+		layoutOrder,
+		false,
+		false,
+		Registry.zLayers.Base + 2
+	)
 
 	local _, headerTitle = Common.createHeaderRule(boxInner, displayTitle, "BgSurface", Registry.zLayers.Base + 3, {
 		TextSize = 14,

@@ -8,48 +8,28 @@ local Widgets = require("../Components/Widgets")
 local Tabbox = {}
 
 function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: string?, layoutOrder: number)
-	local boxOuter = Theme.create("Frame", {
-		Name = "Tabbox_" .. tostring(title or layoutOrder),
-		LayoutOrder = layoutOrder,
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Base + 1,
-		Parent = parentColumn,
-	}) :: Frame
-	local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
-
-	local boxInner = Theme.create("Frame", {
-		Name = "BoxInner",
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BorderSizePixel = 0,
-		ClipsDescendants = true,
-		ZIndex = Registry.zLayers.Base + 1,
-		Parent = boxOuter,
-	}, {
-		BackgroundColor3 = "BgSurface",
-	}) :: Frame
-	Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
-
 	-- Render borders above TabStrip buttons so opaque tab headers never overwrite the 2px frame outline.
-	Common.addContainerBorders(boxInner, Registry.zLayers.Base + 5, true)
+	local boxOuter, boxPadding, boxInner = Common.createBoxContainer(
+		parentColumn,
+		"Tabbox_" .. tostring(title or layoutOrder),
+		layoutOrder,
+		true,
+		true,
+		Registry.zLayers.Base + 5
+	)
 
-	Theme.create("Frame", {
-		Name = "HighlightBar",
-		Position = UDim2.fromOffset(1, 1),
-		Size = UDim2.new(1, -2, 0, 1),
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Base + 4,
-		Parent = boxInner,
-	}, {
-		BackgroundColor3 = "AccentPrimary",
-	})
+	local headerTopOffset = 1 + Common.HEADER_RULE_THICKNESS
+	Common.addAccentRule(
+		boxInner,
+		"HighlightBar",
+		UDim2.fromOffset(1, 1),
+		UDim2.new(1, -2, 0, Common.HEADER_RULE_THICKNESS),
+		Registry.zLayers.Base + 4
+	)
 
 	local tabStrip = Theme.create("Frame", {
 		Name = "TabStrip",
-		Position = UDim2.fromOffset(2, 2),
+		Position = UDim2.fromOffset(2, headerTopOffset),
 		Size = UDim2.new(1, -4, 0, 20),
 		BackgroundTransparency = 1,
 		ZIndex = Registry.zLayers.Base + 2,
@@ -86,7 +66,7 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 		lastStripHeight = stripHeight
 		tabStrip.Size = UDim2.new(1, -4, 0, stripHeight)
 		for _, subtab in subtabOrder do
-			subtab.Body.Position = UDim2.fromOffset(0, stripHeight + 2)
+			subtab.Body.Position = UDim2.fromOffset(0, stripHeight + headerTopOffset)
 		end
 	end
 	syncTabboxLayout()
@@ -140,7 +120,7 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 
 		local body = Theme.create("Frame", {
 			Name = "Body_" .. displayName,
-			Position = UDim2.fromOffset(0, 22),
+			Position = UDim2.fromOffset(0, lastStripHeight + headerTopOffset),
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,

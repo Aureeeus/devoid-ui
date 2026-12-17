@@ -92,7 +92,6 @@ local Registry = {
 	lowercaseText = true,
 	backdropDim = true,
 	isUnloaded = false,
-	keybindStyle = "Tactical" :: string,
 	notificationPosition = "TopLeft" :: string,
 	maxNotifications = 15,
 	activeToastQueue = {} :: { [number]: ToastEntry },

@@ -96,12 +96,10 @@ export type WindowConfig = {
 export type KeybindListConfig = {
 	Title: string?,
 	Position: UDim2?,
-	Style: KeybindStyle?,
 	AutoHide: boolean?,
 	Draggable: boolean?,
 	Lowercase: boolean?,
 	Width: number?,
-	ShowTopLine: boolean?,
 	AccentColor: Color3?,
 	ShowMode: boolean?,
 	TextSize: number?,
@@ -260,7 +258,6 @@ export type SurfaceConfig = {
 }
 
 export type NotificationTone = "Info" | "Success" | "Warning" | "Danger"
-export type KeybindStyle = "Tactical" | "Ghost" | "Counter"
 export type FontRole = "Primary" | "PrimaryMedium" | "PrimaryBold" | "Mono"
 export type TextRole = "Title" | "Header" | "Label" | "Control" | "Meta" | "Micro"
 

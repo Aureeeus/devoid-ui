@@ -6,6 +6,8 @@ local Theme = require("../Core/Theme")
 
 local Common = {}
 
+Common.HEADER_RULE_THICKNESS = 2
+
 local CONTROL_DEPTH_COLOR_SEQUENCE = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(212, 212, 212)),
@@ -133,18 +135,85 @@ local function addBorderEdge(
 end
 
 -- Renders crisp 1px inner Frame borders strictly inside parent bounds so containers avoid UIStroke outward bleed and scale blur.
+function Common.addInnerBorders(parent: Frame, topOffset: number, edgeInset: number, zIndex: number)
+	local verticalHeightOffset = -(topOffset + edgeInset)
+	addBorderEdge(parent, "InnerBorderLeft", UDim2.fromOffset(edgeInset, topOffset), UDim2.new(0, 1, 1, verticalHeightOffset), nil, "BorderStrong", zIndex)
+	addBorderEdge(parent, "InnerBorderRight", UDim2.new(1, -edgeInset, 0, topOffset), UDim2.new(0, 1, 1, verticalHeightOffset), Vector2.new(1, 0), "BorderStrong", zIndex)
+	addBorderEdge(parent, "InnerBorderBottom", UDim2.new(0, edgeInset, 1, -edgeInset), UDim2.new(1, -(edgeInset * 2), 0, 1), Vector2.new(0, 1), "BorderStrong", zIndex)
+end
+
 function Common.addContainerBorders(parent: Frame, zIndex: number, includeTopOuter: boolean?)
 	addBorderEdge(parent, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), nil, "BorderOuter", zIndex)
 	addBorderEdge(parent, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, 1, 1, 0), Vector2.new(1, 0), "BorderOuter", zIndex)
 	addBorderEdge(parent, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, 1), Vector2.new(0, 1), "BorderOuter", zIndex)
-	local innerTopOffset = if includeTopOuter then 2 else 1
-	local innerHeightOffset = if includeTopOuter then -3 else -2
 	if includeTopOuter then
 		addBorderEdge(parent, "OuterBorderTop", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), nil, "BorderOuter", zIndex)
 	end
-	addBorderEdge(parent, "InnerBorderLeft", UDim2.fromOffset(1, innerTopOffset), UDim2.new(0, 1, 1, innerHeightOffset), nil, "BorderStrong", zIndex)
-	addBorderEdge(parent, "InnerBorderRight", UDim2.new(1, -1, 0, innerTopOffset), UDim2.new(0, 1, 1, innerHeightOffset), Vector2.new(1, 0), "BorderStrong", zIndex)
-	addBorderEdge(parent, "InnerBorderBottom", UDim2.new(0, 1, 1, -1), UDim2.new(1, -2, 0, 1), Vector2.new(0, 1), "BorderStrong", zIndex)
+	local innerTopOffset = if includeTopOuter then 1 + Common.HEADER_RULE_THICKNESS else 1
+	Common.addInnerBorders(parent, innerTopOffset, 1, zIndex)
+end
+
+function Common.addAccentRule(
+	parent: Instance,
+	name: string,
+	position: UDim2?,
+	size: UDim2,
+	zIndex: number,
+	layoutOrder: number?
+): Frame
+	local properties: { [string]: any } = {
+		Name = name,
+		Size = size,
+		BorderSizePixel = 0,
+		ZIndex = zIndex,
+		Parent = parent,
+	}
+	if position then
+		properties.Position = position
+	end
+	if layoutOrder then
+		properties.LayoutOrder = layoutOrder
+	end
+	return Theme.create("Frame", properties, {
+		BackgroundColor3 = "AccentPrimary",
+	}) :: Frame
+end
+
+function Common.createBoxContainer(
+	parent: GuiObject,
+	name: string,
+	layoutOrder: number,
+	clipsDescendants: boolean,
+	includeTopOuter: boolean,
+	borderZIndex: number
+): (Frame, UIPadding, Frame)
+	local boxOuter = Theme.create("Frame", {
+		Name = name,
+		LayoutOrder = layoutOrder,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = Registry.zLayers.Base + 1,
+		Parent = parent,
+	}) :: Frame
+	local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
+
+	local boxInner = Theme.create("Frame", {
+		Name = "BoxInner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BorderSizePixel = 0,
+		ClipsDescendants = clipsDescendants,
+		ZIndex = Registry.zLayers.Base + 1,
+		Parent = boxOuter,
+	}, {
+		BackgroundColor3 = "BgSurface",
+	}) :: Frame
+	Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
+	Common.addContainerBorders(boxInner, borderZIndex, includeTopOuter)
+
+	return boxOuter, boxPadding, boxInner
 end
 
 function Common.addPadding(parent: Instance, top: number, right: number, bottom: number, left: number): UIPadding
@@ -373,6 +442,38 @@ export type HeaderRuleOptions = {
 	LeftStubWidth: number?,
 }
 
+local function createHeaderTitleLabel(
+	parent: Frame,
+	titleText: string,
+	textSize: number,
+	titleHeight: number,
+	bold: boolean?,
+	zIndex: number,
+	extraProps: { [string]: any }
+): TextLabel
+	local fontRole = if bold then "PrimaryBold" else "PrimaryMedium"
+	local props: { [string]: any } = {
+		Name = "HeaderTitle",
+		Size = UDim2.fromOffset(0, titleHeight),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BorderSizePixel = 0,
+		BackgroundTransparency = 1,
+		Text = Common.formatText(titleText),
+		TextSize = textSize,
+		FontFace = if bold then Theme.Fonts.PrimaryBold else Theme.Fonts.PrimaryMedium,
+		ZIndex = zIndex,
+		Parent = parent,
+	}
+	for key, value in extraProps do
+		props[key] = value
+	end
+	local titleLabel = Theme.create("TextLabel", props, {
+		TextColor3 = "TextPrimary",
+	}, fontRole) :: TextLabel
+	Common.applyTextStroke(titleLabel)
+	return titleLabel
+end
+
 function Common.createHeaderRule(
 	parent: GuiObject,
 	titleText: string,
@@ -384,17 +485,18 @@ function Common.createHeaderRule(
 	local headerHeight = headerOptions.Height or 20
 	local titleHeight = headerOptions.TitleHeight or 16
 	local textSize = headerOptions.TextSize or 11
-	local fontFace = if headerOptions.Bold then Theme.Fonts.PrimaryBold else Theme.Fonts.PrimaryMedium
+	local ruleThickness = Common.HEADER_RULE_THICKNESS
 	local isLeft = headerOptions.Align == "Left"
 
 	if isLeft then
 		local leftStubWidth = headerOptions.LeftStubWidth or 22
 		local gap = 5
 		local titleX = leftStubWidth + gap
+		local initialRuleY = math.floor(headerHeight / 2)
 
 		local header = Theme.create("Frame", {
 			Name = "Header",
-			Position = UDim2.fromOffset(0, -math.floor(headerHeight / 2)),
+			Position = UDim2.fromOffset(0, -initialRuleY),
 			Size = UDim2.new(1, 0, 0, headerHeight),
 			BackgroundTransparency = 1,
 			ClipsDescendants = false,
@@ -402,57 +504,33 @@ function Common.createHeaderRule(
 			Parent = parent,
 		}) :: Frame
 
-		Theme.create("Frame", {
-			Name = "HeaderRule",
-			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0, 0, 0.5, 0),
-			Size = UDim2.fromOffset(leftStubWidth, 1),
-			BorderSizePixel = 0,
-			ZIndex = zBase,
-			Parent = header,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
-		})
+		local leftRule = Common.addAccentRule(
+			header,
+			"HeaderRule",
+			UDim2.fromOffset(0, initialRuleY),
+			UDim2.fromOffset(leftStubWidth, ruleThickness),
+			zBase
+		)
 
-		local titleLabel = Theme.create("TextLabel", {
-			Name = "HeaderTitle",
+		local titleLabel = createHeaderTitleLabel(header, titleText, textSize, titleHeight, headerOptions.Bold, zBase + 1, {
 			AnchorPoint = Vector2.new(0, 0.5),
 			Position = UDim2.new(0, titleX, 0.5, 0),
-			Size = UDim2.fromOffset(0, titleHeight),
-			AutomaticSize = Enum.AutomaticSize.X,
-			BorderSizePixel = 0,
-			BackgroundTransparency = 1,
-			Text = Common.formatText(titleText),
-			TextSize = textSize,
-			FontFace = fontFace,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = zBase + 1,
-			Parent = header,
-		}, {
-			TextColor3 = "TextPrimary",
-		}, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium") :: TextLabel
-		Common.applyTextStroke(titleLabel)
+		})
 
-		local rightRule = Theme.create("Frame", {
-			Name = "HeaderRuleRight",
-			AnchorPoint = Vector2.new(0, 0.5),
-			BorderSizePixel = 0,
-			ZIndex = zBase,
-			Parent = header,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
-		}) :: Frame
+		local rightRule = Common.addAccentRule(header, "HeaderRuleRight", nil, UDim2.new(0, 0, 0, ruleThickness), zBase)
 
 		-- Prefer tight TextBounds.X when rendered so left and right rule gaps stay symmetric at 5px.
 		local lastRightStart = -1
-		local function applyRightStart(titleWidth: number)
+		local currentRuleY = initialRuleY
+		local function applyRightStart(titleWidth: number, forcePosition: boolean?)
 			local rightStart = titleX + math.ceil(titleWidth) + gap
-			if rightStart == lastRightStart then
+			if not forcePosition and rightStart == lastRightStart then
 				return
 			end
 			lastRightStart = rightStart
-			rightRule.Position = UDim2.new(0, rightStart, 0.5, 0)
-			rightRule.Size = UDim2.new(1, -rightStart, 0, 1)
+			rightRule.Position = UDim2.fromOffset(rightStart, currentRuleY)
+			rightRule.Size = UDim2.new(1, -rightStart, 0, ruleThickness)
 		end
 
 		local function resolveRenderedTitleWidth(): number
@@ -467,20 +545,23 @@ function Common.createHeaderRule(
 		end
 
 		local function syncRightRuleBounds()
-			applyRightStart(resolveRenderedTitleWidth())
+			applyRightStart(resolveRenderedTitleWidth(), false)
 		end
 
 		local lastLeftHeaderHeight = -1
 		local function syncLeftHeaderLayout()
 			local nextTitleHeight = Common.computeLineHeight(titleLabel.TextSize, 4, titleHeight)
 			local nextHeaderHeight = math.max(headerHeight, nextTitleHeight)
-			if nextHeaderHeight ~= lastLeftHeaderHeight then
+			local headerChanged = nextHeaderHeight ~= lastLeftHeaderHeight
+			if headerChanged then
 				lastLeftHeaderHeight = nextHeaderHeight
-				header.Position = UDim2.fromOffset(0, -math.floor(nextHeaderHeight / 2))
+				currentRuleY = math.floor(nextHeaderHeight / 2)
+				header.Position = UDim2.fromOffset(0, -currentRuleY)
 				header.Size = UDim2.new(1, 0, 0, nextHeaderHeight)
+				leftRule.Position = UDim2.fromOffset(0, currentRuleY)
 				titleLabel.Size = UDim2.fromOffset(0, nextTitleHeight)
 			end
-			syncRightRuleBounds()
+			applyRightStart(resolveRenderedTitleWidth(), headerChanged)
 		end
 
 		syncLeftHeaderLayout()
@@ -507,61 +588,24 @@ function Common.createHeaderRule(
 	rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 
 	-- Split the accent rule into flanking flex wings so transparent surfaces never show double-alpha boxes or line bleed.
-	local leftRule = Theme.create("Frame", {
-		Name = "HeaderRule",
-		LayoutOrder = 1,
-		Size = UDim2.new(0, 0, 0, 1),
-		BorderSizePixel = 0,
-		ZIndex = zBase,
-		Parent = header,
-	}, {
-		BackgroundColor3 = "AccentPrimary",
-	}) :: Frame
-	Theme.create("UIFlexItem", {
-		FlexMode = Enum.UIFlexMode.Fill,
-		Parent = leftRule,
-	})
-	Theme.create("UIGradient", {
-		Transparency = HEADER_LEFT_RULE_TRANSPARENCY,
-		Parent = leftRule,
-	})
+	local function addWingRule(name: string, layoutOrder: number, transparency: NumberSequence)
+		local wing = Common.addAccentRule(header, name, nil, UDim2.new(0, 0, 0, ruleThickness), zBase, layoutOrder)
+		Theme.create("UIFlexItem", {
+			FlexMode = Enum.UIFlexMode.Fill,
+			Parent = wing,
+		})
+		Theme.create("UIGradient", {
+			Transparency = transparency,
+			Parent = wing,
+		})
+	end
 
-	local titleLabel = Theme.create("TextLabel", {
-		Name = "HeaderTitle",
+	addWingRule("HeaderRule", 1, HEADER_LEFT_RULE_TRANSPARENCY)
+	local titleLabel = createHeaderTitleLabel(header, titleText, textSize, titleHeight, headerOptions.Bold, zBase + 1, {
 		LayoutOrder = 2,
-		Size = UDim2.fromOffset(0, titleHeight),
-		AutomaticSize = Enum.AutomaticSize.X,
-		BorderSizePixel = 0,
-		BackgroundTransparency = 1,
-		Text = Common.formatText(titleText),
-		TextSize = textSize,
-		FontFace = fontFace,
 		TextXAlignment = Enum.TextXAlignment.Center,
-		ZIndex = zBase + 1,
-		Parent = header,
-	}, {
-		TextColor3 = "TextPrimary",
-	}, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium") :: TextLabel
-	Common.applyTextStroke(titleLabel)
-
-	local rightRule = Theme.create("Frame", {
-		Name = "HeaderRuleRight",
-		LayoutOrder = 3,
-		Size = UDim2.new(0, 0, 0, 1),
-		BorderSizePixel = 0,
-		ZIndex = zBase,
-		Parent = header,
-	}, {
-		BackgroundColor3 = "AccentPrimary",
-	}) :: Frame
-	Theme.create("UIFlexItem", {
-		FlexMode = Enum.UIFlexMode.Fill,
-		Parent = rightRule,
 	})
-	Theme.create("UIGradient", {
-		Transparency = HEADER_RIGHT_RULE_TRANSPARENCY,
-		Parent = rightRule,
-	})
+	addWingRule("HeaderRuleRight", 3, HEADER_RIGHT_RULE_TRANSPARENCY)
 
 	local lastCenterHeaderHeight = -1
 	local function syncCenterHeaderLayout()
