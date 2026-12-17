@@ -31,7 +31,7 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 
 	local body = Theme.create("Frame", {
 		Name = "Body",
-		Position = UDim2.fromOffset(0, 11),
+		Position = UDim2.fromOffset(0, 0),
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
@@ -43,14 +43,13 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 
 	local lastHeaderHeight = -1
 	local function syncGroupboxHeaderSpacing()
-		local headerHeight = Common.computeLineHeight(headerTitle.TextSize, 4, 18)
+		local headerHeight, topPadding = Common.computeGroupHeaderMetrics(headerTitle.TextSize)
 		if headerHeight == lastHeaderHeight then
 			return
 		end
 		lastHeaderHeight = headerHeight
-		local halfHeight = math.floor(headerHeight / 2)
-		boxPadding.PaddingTop = UDim.new(0, Common.computeGroupTopPadding(headerTitle.TextSize))
-		body.Position = UDim2.fromOffset(0, halfHeight + 2)
+		boxPadding.PaddingTop = UDim.new(0, topPadding)
+		body.Position = UDim2.fromOffset(0, math.floor(headerHeight / 2) + 2)
 	end
 	syncGroupboxHeaderSpacing()
 	Theme.registerTextLayoutCallback(boxInner, syncGroupboxHeaderSpacing)

@@ -30,7 +30,7 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 	local tabStrip = Theme.create("Frame", {
 		Name = "TabStrip",
 		Position = UDim2.fromOffset(2, headerTopOffset),
-		Size = UDim2.new(1, -4, 0, 22),
+		Size = UDim2.new(1, -4, 0, 0),
 		BackgroundTransparency = 1,
 		ZIndex = Registry.zLayers.Base + 2,
 		Parent = boxInner,
@@ -47,19 +47,14 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 	local lastStripHeight = -1
 
 	local function syncTabboxLayout()
-		local nextTopPadding = Common.computeGroupTopPadding()
+		local headerTextSize = Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
+		local _, nextTopPadding = Common.computeGroupHeaderMetrics(headerTextSize)
 		if nextTopPadding ~= lastTopPadding then
 			lastTopPadding = nextTopPadding
 			boxPadding.PaddingTop = UDim.new(0, nextTopPadding)
 		end
 
-		local maxTextSize = if #subtabOrder > 0 then 0 else Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
-		for _, subtab in subtabOrder do
-			if subtab.HeaderButton.TextSize > maxTextSize then
-				maxTextSize = subtab.HeaderButton.TextSize
-			end
-		end
-		local stripHeight = Common.computeLineHeight(maxTextSize, 8, 20)
+		local stripHeight = Common.computeLineHeight(headerTextSize, 8, 20)
 		if stripHeight == lastStripHeight then
 			return
 		end
@@ -73,12 +68,10 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 	Theme.registerTextLayoutCallback(boxInner, syncTabboxLayout)
 
 	local function reflowHeaders()
-		local count = math.max(1, #subtabOrder)
-		local widthScale = 1 / count
+		local widthScale = 1 / #subtabOrder
 		for _, subtab in subtabOrder do
 			subtab.HeaderButton.Size = UDim2.new(widthScale, 0, 1, 0)
 		end
-		syncTabboxLayout()
 	end
 
 	function tabboxObject:AddTab(subName: string)
