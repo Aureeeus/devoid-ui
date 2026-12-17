@@ -126,14 +126,6 @@ IconBox:AddDropdown("WatermarkIconPick", {
 		Library:SetWatermarkConfig({ Icon = aliasName })
 	end,
 })
-IconBox:AddDropdown("KeybindStylePick", {
-	Text = "Keybind HUD Style",
-	Values = { "Tactical", "Ghost", "Counter" },
-	Default = "Tactical",
-	Callback = function(styleName)
-		Library:SetKeybindStyle(styleName)
-	end,
-})
 IconBox:AddToggle("ShowWatermark", {
 	Text = "Show Watermark",
 	Default = true,

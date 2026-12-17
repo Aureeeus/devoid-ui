@@ -306,9 +306,8 @@ local ok, err = Loader:Wait()
 | `Library:SetWatermarkConfig(config: WatermarkConfig)` | Configures watermark icon, dot, accent line, position, casing, dragging, and typography (`TextSize`, `FontRole`). |
 | `Library:SetWatermarkVisibility(visible: boolean)` | Shows/hides watermark and shifts `TopLeft` toast offset automatically. |
 | `Library:SetKeybindListVisibility(visible: boolean)` | Shows/hides the active keybinds HUD. |
-| `Library:SetKeybindStyle(style: "Tactical" \| "Ghost" \| "Counter")` | Switches keybind HUD visual mode. |
 | `Library:SetKeybindAutoHide(enabled: boolean)` | Hides keybind HUD when no binds are active and menu is closed. |
-| `Library:SetKeybindListConfig(config: KeybindListConfig)` | Configures keybind HUD `{ Title, Position, Style, AutoHide, Draggable, Lowercase, Width, ShowTopLine, AccentColor, ShowMode, TextSize, FontRole }` with borderless `[key]` tokens aligned to the widest active mode. |
+| `Library:SetKeybindListConfig(config: KeybindListConfig)` | Configures keybind HUD `{ Title, Position, AutoHide, Draggable, Lowercase, Width, AccentColor, ShowMode, TextSize, FontRole }` with borderless `[key]` tokens aligned to the widest active mode. |
 | `Library:AddToolTip(infoStr: string, hoverInstance: GuiObject)` | Binds a floating tooltip to any custom `GuiObject`. |
 | `Library:UpdateDependencyBoxes()` | Manually re-evaluates all registered `DependencyBox` rules. |
 | `Library:OnUnload(callback: () -> ())` | Registers a teardown callback invoked during `Library:Unload()`. |
@@ -733,13 +732,11 @@ Library:SetWatermarkVisibility(true)
 
 Library:SetKeybindListConfig({
 	Title = "Active Binds",
-	Style = "Counter", -- "Tactical" | "Ghost" | "Counter"
 	AutoHide = true,
 	Draggable = true,
 	Lowercase = false,
 	Width = 220,
 	Position = UDim2.new(0, 12, 0.40, 0),
-	ShowTopLine = true,
 	ShowMode = true, -- Aligns borderless `[key]` + mode columns dynamically to the widest active mode
 	AccentColor = Color3.fromRGB(0, 229, 240),
 	TextSize = 11,
