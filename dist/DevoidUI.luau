@@ -2040,7 +2040,7 @@ __modules["Components/Common"] = function()
 
 	-- Matches Groupbox notched-header top clearance so side-by-side Groupbox and Tabbox surfaces align on the same Y baseline.
 	function Common.computeGroupTopPadding(headerTextSize: number?): number
-		local resolvedTextSize = headerTextSize or Theme.getScaledTextSize(14, "Header")
+		local resolvedTextSize = headerTextSize or Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
 		local headerHeight = Common.computeLineHeight(resolvedTextSize, 4, 18)
 		return math.max(8, math.floor(headerHeight / 2) - 1)
 	end
@@ -8286,7 +8286,7 @@ __modules["Containers/Groupbox"] = function()
 		)
 
 		local _, headerTitle = Common.createHeaderRule(boxInner, displayTitle, "BgSurface", Registry.zLayers.Base + 3, {
-			TextSize = 14,
+			TextSize = Theme.DefaultRoleSizes.Header,
 			Height = 18,
 			TitleHeight = 18,
 			Bold = true,
@@ -8378,7 +8378,7 @@ __modules["Containers/Tabbox"] = function()
 		local tabStrip = Theme.create("Frame", {
 			Name = "TabStrip",
 			Position = UDim2.fromOffset(2, headerTopOffset),
-			Size = UDim2.new(1, -4, 0, 20),
+			Size = UDim2.new(1, -4, 0, 22),
 			BackgroundTransparency = 1,
 			ZIndex = Registry.zLayers.Base + 2,
 			Parent = boxInner,
@@ -8401,7 +8401,7 @@ __modules["Containers/Tabbox"] = function()
 				boxPadding.PaddingTop = UDim.new(0, nextTopPadding)
 			end
 
-			local maxTextSize = 12
+			local maxTextSize = if #subtabOrder > 0 then 0 else Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
 			for _, subtab in subtabOrder do
 				if subtab.HeaderButton.TextSize > maxTextSize then
 					maxTextSize = subtab.HeaderButton.TextSize
@@ -8440,14 +8440,14 @@ __modules["Containers/Tabbox"] = function()
 				AutoButtonColor = false,
 				BorderSizePixel = 0,
 				Text = displayName,
-				TextSize = 12,
-				FontFace = Theme.Fonts.Primary,
+				TextSize = Theme.DefaultRoleSizes.Header,
+				TextTruncate = Enum.TextTruncate.AtEnd,
 				ZIndex = Registry.zLayers.Base + 3,
 				Parent = tabStrip,
 			}, {
 				BackgroundColor3 = "BgElevated",
 				TextColor3 = "TextSecondary",
-			}) :: TextButton
+			}, "Primary") :: TextButton
 			Common.applyTextStroke(headerButton)
 			Theme.create("UIFlexItem", {
 				FlexMode = Enum.UIFlexMode.Fill,
