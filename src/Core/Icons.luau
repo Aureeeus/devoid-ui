@@ -11,6 +11,7 @@ local JPEG_MAGIC_HEADER = "\255\216\255"
 type PendingEntry = {
 	iconSource: string,
 	onResolved: (assetId: string) -> (),
+	owner: Instance?,
 }
 
 type EmbeddedAssetEntry = {
@@ -25,6 +26,7 @@ local Icons = {
 	embeddedAssets = {} :: { [string]: EmbeddedAssetEntry },
 	resolvedCache = {} :: { [string]: string },
 	inFlight = {} :: { [string]: { (assetId: string) -> () } },
+	_verifiedLocalFiles = {} :: { [string]: boolean },
 	_pending = {} :: { PendingEntry },
 }
 
@@ -71,10 +73,20 @@ local function detectImageExtension(bytes: string): string?
 end
 
 local function tryResolveLocalFile(filePath: string): string?
+	if Icons._verifiedLocalFiles[filePath] then
+		if not Services.FileSystem.safeIsFile(filePath) then
+			Icons._verifiedLocalFiles[filePath] = nil
+			return nil
+		end
+		local cachedAssetId = Services.getCustomAsset(filePath)
+		return if cachedAssetId ~= "" then cachedAssetId else nil
+	end
+
 	local okRead, bytes = Services.FileSystem.safeReadFile(filePath)
 	if not okRead or detectImageExtension(bytes) == nil then
 		return nil
 	end
+	Icons._verifiedLocalFiles[filePath] = true
 	local assetId = Services.getCustomAsset(filePath)
 	if assetId == "" then
 		return nil
@@ -100,31 +112,43 @@ local function collectLocalCandidates(normalized: string, hasImageExt: boolean, 
 	if hasImageExt or hasSlash then
 		local directWithExt = if hasImageExt then normalized else (normalized .. ".png")
 		addUniqueCandidate(candidates, seen, directWithExt)
-		addUniqueCandidate(candidates, seen, string.lower(directWithExt))
+		local lowerDirect = string.lower(directWithExt)
+		if lowerDirect ~= directWithExt then
+			addUniqueCandidate(candidates, seen, lowerDirect)
+		end
 
 		local fileName = if hasImageExt then baseName else (baseName .. ".png")
 		local lowerFileName = if hasImageExt then string.lower(baseName) else (lowerStem .. ".png")
-		for _, folder in { Icons.Folder, "assets/icons", "icons" } do
+		for _, folder in { Icons.Folder, "assets/icons" } do
 			if folder ~= "" then
 				addUniqueCandidate(candidates, seen, folder .. "/" .. fileName)
-				addUniqueCandidate(candidates, seen, folder .. "/" .. lowerFileName)
+				if lowerFileName ~= fileName then
+					addUniqueCandidate(candidates, seen, folder .. "/" .. lowerFileName)
+				end
 			end
 		end
 		addUniqueCandidate(candidates, seen, fileName)
-		addUniqueCandidate(candidates, seen, lowerFileName)
+		if lowerFileName ~= fileName then
+			addUniqueCandidate(candidates, seen, lowerFileName)
+		end
 	else
 		local safeName = Serializer.sanitizeFileName(normalized)
 		if safeName ~= "" then
 			local safeLower = string.lower(safeName)
+			local tryLower = safeLower ~= safeName
 			for _, ext in { ".png", ".jpg" } do
-				for _, folder in { Icons.Folder, "assets/icons", "icons" } do
+				for _, folder in { Icons.Folder, "assets/icons" } do
 					if folder ~= "" then
 						addUniqueCandidate(candidates, seen, folder .. "/" .. safeName .. ext)
-						addUniqueCandidate(candidates, seen, folder .. "/" .. safeLower .. ext)
+						if tryLower then
+							addUniqueCandidate(candidates, seen, folder .. "/" .. safeLower .. ext)
+						end
 					end
 				end
 				addUniqueCandidate(candidates, seen, safeName .. ext)
-				addUniqueCandidate(candidates, seen, safeLower .. ext)
+				if tryLower then
+					addUniqueCandidate(candidates, seen, safeLower .. ext)
+				end
 			end
 		end
 	end
@@ -149,6 +173,23 @@ local function deriveCacheFileName(url: string, extOverride: string?): string
 	return string.format("%s_%08x%s", safeStem, hash, extOverride or ".png")
 end
 
+local function enqueuePending(iconSource: string, onResolved: (assetId: string) -> (), ownerInstance: Instance?)
+	if ownerInstance ~= nil then
+		for _, existing in Icons._pending do
+			if existing.owner == ownerInstance then
+				existing.iconSource = iconSource
+				existing.onResolved = onResolved
+				return
+			end
+		end
+	end
+	table.insert(Icons._pending, {
+		iconSource = iconSource,
+		onResolved = onResolved,
+		owner = ownerInstance,
+	})
+end
+
 local function retryPending()
 	if #Icons._pending == 0 then
 		return
@@ -156,13 +197,16 @@ local function retryPending()
 	local snapshot = table.clone(Icons._pending)
 	table.clear(Icons._pending)
 	for _, entry in snapshot do
-		Icons.resolveAsync(entry.iconSource, entry.onResolved)
+		if entry.owner == nil or entry.owner.Parent ~= nil then
+			Icons.resolveAsync(entry.iconSource, entry.onResolved, entry.owner)
+		end
 	end
 end
 
 function Icons.clearPending()
 	table.clear(Icons._pending)
 	table.clear(Icons.inFlight)
+	table.clear(Icons._verifiedLocalFiles)
 end
 
 function Icons.register(name: string, source: string)
@@ -180,10 +224,11 @@ function Icons.register(name: string, source: string)
 end
 
 function Icons.setFolder(folderPath: string)
-	local normalized = string.gsub(normalizePath(folderPath), "/+$", "")
+	local normalized = Services.normalizeRelativePath(folderPath)
 	if normalized ~= Icons.Folder then
 		Icons.Folder = normalized
 		table.clear(Icons.resolvedCache)
+		table.clear(Icons._verifiedLocalFiles)
 		retryPending()
 	end
 end
@@ -256,6 +301,7 @@ local function resolveEmbeddedStem(iconSource: string, embeddedStem: string, tar
 	if detectImageExtension(imageBytes) ~= nil and Services.FileSystem.ensureFolderTree(targetFolder) then
 		local okWrite = Services.FileSystem.safeWriteFile(embeddedPath, imageBytes)
 		if okWrite then
+			Icons._verifiedLocalFiles[embeddedPath] = true
 			local assetId = Services.getCustomAsset(embeddedPath)
 			if assetId ~= "" then
 				Icons.resolvedCache[iconSource] = assetId
@@ -267,7 +313,7 @@ local function resolveEmbeddedStem(iconSource: string, embeddedStem: string, tar
 	return nil
 end
 
-function Icons.resolveAsync(iconSource: string?, onResolved: (assetId: string) -> ())
+function Icons.resolveAsync(iconSource: string?, onResolved: (assetId: string) -> (), ownerInstance: Instance?)
 	if type(iconSource) ~= "string" or iconSource == "" then
 		return
 	end
@@ -288,7 +334,7 @@ function Icons.resolveAsync(iconSource: string?, onResolved: (assetId: string) -
 		Icons.resolveAsync(customOverride, function(assetId: string)
 			Icons.resolvedCache[iconSource] = assetId
 			onResolved(assetId)
-		end)
+		end, ownerInstance)
 		return
 	end
 
@@ -363,10 +409,7 @@ function Icons.resolveAsync(iconSource: string?, onResolved: (assetId: string) -
 
 	if not targetUrl or not localCachePath then
 		if not isHttpUrl then
-			table.insert(Icons._pending, {
-				iconSource = iconSource,
-				onResolved = onResolved,
-			})
+			enqueuePending(iconSource, onResolved, ownerInstance)
 		end
 		return
 	end
@@ -410,6 +453,7 @@ function Icons.resolveAsync(iconSource: string?, onResolved: (assetId: string) -
 		if not okWrite then
 			return
 		end
+		Icons._verifiedLocalFiles[resolvedCachePath] = true
 
 		local assetId = Services.getCustomAsset(resolvedCachePath)
 		if assetId == "" then

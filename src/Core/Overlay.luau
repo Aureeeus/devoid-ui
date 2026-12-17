@@ -414,12 +414,7 @@ function Overlay.init(screenGui: ScreenGui)
 
 	Registry.trackSignal(Services.UserInputService.InputEnded:Connect(function(input, _gameProcessed)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			Registry.activeDrag = nil
-			local onDragEnd = Registry.onDragEnd
-			if onDragEnd then
-				Registry.onDragEnd = nil
-				onDragEnd()
-			end
+			Registry.endDrag(nil)
 		end
 
 		-- Always dispatch InputEnded regardless of gameProcessed so Hold keybinds never stick when focus changes.

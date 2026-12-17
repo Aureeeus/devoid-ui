@@ -109,7 +109,7 @@ function Serializer.encodeConfigPayload(
 	end
 
 	-- Sort entries deterministically so saved JSON diffs remain clean and predictable.
-	table.sort(entries, function(left, right)
+	table.sort(entries, function(left: Types.ConfigEntry, right: Types.ConfigEntry)
 		if left.type ~= right.type then
 			return left.type < right.type
 		end

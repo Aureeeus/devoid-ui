@@ -59,13 +59,17 @@ local Registry = {
 	surfaceBindings = {} :: { [Instance]: { [string]: string } },
 	surfaceTokenIndex = {} :: { [string]: { [Instance]: { [string]: boolean } } },
 	fontBindings = {} :: { [Instance]: string },
+	fontRoleIndex = {} :: { [string]: { [Instance]: boolean } },
 	textSizeBindings = {} :: { [Instance]: TextSizeBinding },
+	textSizeRoleIndex = {} :: { [string]: { [Instance]: boolean } },
 	textLayoutCallbacks = {} :: { [any]: () -> () },
 	activeTweens = {} :: { [Instance]: any },
 	blurEffect = nil :: BlurEffect?,
 	activePopover = nil :: ActivePopover?,
 	activeDrag = nil :: ((pointerX: number, pointerY: number) -> ())?,
+	activeDragOwner = nil :: any,
 	onDragEnd = nil :: (() -> ())?,
+	viewportSize = nil :: Vector2?,
 	onSearchShortcut = nil :: (() -> ())?,
 	searchShortcutKey = Enum.KeyCode.K :: Enum.KeyCode?,
 	searchShortcutModifier = Enum.KeyCode.LeftControl :: Enum.KeyCode?,
@@ -193,6 +197,36 @@ function Registry.bindKeyEntry(entry: KeybindEntry, newKey: string)
 		Registry.keybindBuckets[newKey] = bucket
 	end
 	bucket[entry] = true
+end
+
+function Registry.beginDrag(
+	owner: any,
+	onMove: (pointerX: number, pointerY: number) -> (),
+	onEnd: (() -> ())?
+)
+	local previousOnEnd = Registry.onDragEnd
+	Registry.activeDrag = nil
+	Registry.activeDragOwner = nil
+	Registry.onDragEnd = nil
+	if previousOnEnd ~= nil then
+		previousOnEnd()
+	end
+	Registry.activeDragOwner = owner
+	Registry.activeDrag = onMove
+	Registry.onDragEnd = onEnd
+end
+
+function Registry.endDrag(expectedOwner: any?)
+	if expectedOwner ~= nil and Registry.activeDragOwner ~= expectedOwner then
+		return
+	end
+	local activeOnEnd = Registry.onDragEnd
+	Registry.activeDrag = nil
+	Registry.activeDragOwner = nil
+	Registry.onDragEnd = nil
+	if activeOnEnd ~= nil then
+		activeOnEnd()
+	end
 end
 
 function Registry.disconnectAllSignals()

@@ -1,9 +1,9 @@
 --!strict
 
--- Isolate SUNC executor globals and cross-executor aliases once at the adapter boundary.
+-- Isolate SUNC executor globals and official aliases once at the adapter boundary.
 local clonerefApi: any = cloneref or clonereference
 local gethuiApi: any = gethui or get_hidden_gui
-local getcustomassetApi: any = getcustomasset or getsynasset
+local getcustomassetApi: any = getcustomasset
 local httpLib: any = http
 local requestApi: any = request or http_request or (if type(httpLib) == "table" then httpLib.request else nil)
 local isfolderApi: any = isfolder
@@ -11,26 +11,14 @@ local makefolderApi: any = makefolder
 local isfileApi: any = isfile
 local readfileApi: any = readfile
 local writefileApi: any = writefile
-local delfileApi: any = delfile or deletefile
+local delfileApi: any = delfile
 local listfilesApi: any = listfiles
 local setclipboardApi: any = setclipboard or toclipboard
 local getgenvApi: any = getgenv
 local drawingApi: any = Drawing
 local drawingNewApi: any = if drawingApi ~= nil then drawingApi.new else nil
 local cryptApi: any = crypt
-local base64Lib: any = base64
-local nativeBase64Decode: any = (
-	if type(cryptApi) == "table"
-		then (
-			cryptApi.base64decode
-			or cryptApi.base64_decode
-			or (if type(cryptApi.base64) == "table" then cryptApi.base64.decode else nil)
-		)
-		else nil
-)
-	or base64decode
-	or base64_decode
-	or (if type(base64Lib) == "table" then base64Lib.decode else nil)
+local nativeBase64Decode: any = (if type(cryptApi) == "table" then cryptApi.base64decode else nil) or base64decode
 
 local function cloneService<T>(serviceName: string): T
 	local service = game:GetService(serviceName)
@@ -38,21 +26,6 @@ local function cloneService<T>(serviceName: string): T
 		return (clonerefApi(service) :: any) :: T
 	end
 	return (service :: any) :: T
-end
-
-local BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local base64Lookup: { number }? = nil
-
-local function getBase64Lookup(): { number }
-	if base64Lookup ~= nil then
-		return base64Lookup
-	end
-	local lookup = table.create(256, -1)
-	for index = 1, #BASE64_ALPHABET do
-		lookup[string.byte(BASE64_ALPHABET, index)] = index - 1
-	end
-	base64Lookup = lookup
-	return lookup
 end
 
 local Services = {
@@ -73,27 +46,6 @@ function Services.setGuiParentOverride(container: Instance?)
 	guiParentOverride = container
 end
 
-local function getPlayerGui(waitForChildIfMissing: boolean): Instance?
-	local localPlayer: any = Services.Players.LocalPlayer
-	if localPlayer == nil then
-		return nil
-	end
-	local playerGui: Instance? = nil
-	if type(localPlayer.FindFirstChildOfClass) == "function" then
-		local ok, found = pcall(localPlayer.FindFirstChildOfClass, localPlayer, "PlayerGui")
-		if ok and found ~= nil then
-			playerGui = found
-		end
-	end
-	if playerGui == nil and waitForChildIfMissing and type(localPlayer.WaitForChild) == "function" then
-		local ok, found = pcall(localPlayer.WaitForChild, localPlayer, "PlayerGui", 5)
-		if ok and found ~= nil then
-			playerGui = found
-		end
-	end
-	return playerGui
-end
-
 function Services.getGuiParent(): Instance?
 	if guiParentOverride ~= nil then
 		return guiParentOverride
@@ -108,23 +60,14 @@ function Services.getGuiParent(): Instance?
 	if okCore and coreGui ~= nil then
 		return coreGui :: Instance
 	end
-	return getPlayerGui(false)
+	return nil
 end
 
 function Services.mountScreenGui(screenGui: ScreenGui): Instance?
 	local candidate = Services.getGuiParent()
 	if candidate ~= nil then
-		local ok = pcall(function()
-			screenGui.Parent = candidate
-		end)
-		if ok and screenGui.Parent ~= nil then
-			return screenGui.Parent
-		end
-	end
-	local playerGui = getPlayerGui(true)
-	if playerGui ~= nil then
 		pcall(function()
-			screenGui.Parent = playerGui
+			screenGui.Parent = candidate
 		end)
 	end
 	return screenGui.Parent
@@ -142,35 +85,43 @@ function Services.getCustomAsset(filePath: string): string
 end
 
 function Services.httpGetBinary(url: string): (boolean, string)
-	if requestApi ~= nil then
-		local ok, response = pcall(requestApi, {
-			Url = url,
-			Method = "GET",
-		})
-		if ok and type(response) == "table" and type(response.Body) == "string" then
-			local succeeded = response.Success == true
-				or (response.Success == nil and type(response.StatusCode) == "number" and response.StatusCode >= 200 and response.StatusCode < 300)
-			if succeeded then
-				return true, response.Body
-			end
-		end
+	if requestApi == nil then
 		return false, ""
 	end
-
-	local okHttp, body = pcall(function()
-		return (game :: any):HttpGet(url)
-	end)
-	if okHttp and type(body) == "string" and #body > 0 then
-		return true, body
+	local ok, response = pcall(requestApi, {
+		Url = url,
+		Method = "GET",
+	})
+	if ok and type(response) == "table" and type(response.Body) == "string" then
+		local succeeded = response.Success == true
+			or (response.Success == nil and type(response.StatusCode) == "number" and response.StatusCode >= 200 and response.StatusCode < 300)
+		if succeeded then
+			return true, response.Body
+		end
 	end
 	return false, ""
 end
 
-local function normalizeFolderPath(rawPath: string): string
-	local trimmed = string.gsub(rawPath, "^%s*(.-)%s*$", "%1")
-	local forward = string.gsub(trimmed, "\\", "/")
-	local stripped = string.gsub(forward, "^%./+", "")
-	return (string.gsub(stripped, "/+$", ""))
+function Services.normalizeRelativePath(rawPath: string?): string
+	if type(rawPath) ~= "string" then
+		return ""
+	end
+	local forward = string.gsub(rawPath, "\\", "/")
+	local segments: { string } = {}
+	for _, segment in string.split(forward, "/") do
+		local trimmed = string.gsub(segment, "^%s*(.-)%s*$", "%1")
+		if trimmed == "" or trimmed == "." then
+			continue
+		elseif trimmed == ".." then
+			-- Prevent path traversal outside the executor workspace root.
+			if #segments > 0 then
+				table.remove(segments)
+			end
+		else
+			table.insert(segments, trimmed)
+		end
+	end
+	return table.concat(segments, "/")
 end
 
 local FileSystem = {
@@ -206,15 +157,12 @@ function FileSystem.ensureFolderTree(folderPath: string): boolean
 	if isfolderApi == nil or makefolderApi == nil then
 		return false
 	end
-	local normalized = normalizeFolderPath(folderPath)
+	local normalized = Services.normalizeRelativePath(folderPath)
 	if normalized == "" then
 		return true
 	end
 	if FileSystem._verifiedFolders[normalized] then
-		local okCached, existsCached = pcall(isfolderApi, normalized)
-		if okCached and existsCached then
-			return true
-		end
+		return true
 	end
 	local current = ""
 	for _, segment in string.split(normalized, "/") do
@@ -222,18 +170,20 @@ function FileSystem.ensureFolderTree(folderPath: string): boolean
 			continue
 		end
 		current = if current == "" then segment else (current .. "/" .. segment)
-		local okCheck, exists = pcall(isfolderApi, current)
-		if not okCheck then
-			return false
-		end
-		if not exists then
-			local okMake = pcall(makefolderApi, current)
-			if not okMake then
+		if not FileSystem._verifiedFolders[current] then
+			local okCheck, exists = pcall(isfolderApi, current)
+			if not okCheck then
 				return false
 			end
+			if not exists then
+				local okMake = pcall(makefolderApi, current)
+				if not okMake then
+					return false
+				end
+			end
+			FileSystem._verifiedFolders[current] = true
 		end
 	end
-	FileSystem._verifiedFolders[normalized] = true
 	return true
 end
 
@@ -311,68 +261,14 @@ end
 Services.FileSystem = FileSystem
 
 function Services.base64Decode(encoded: string): string
-	if nativeBase64Decode ~= nil then
-		local ok, decoded = pcall(nativeBase64Decode, encoded)
-		if ok and type(decoded) == "string" then
-			return decoded
-		end
+	if nativeBase64Decode == nil then
 		return ""
 	end
-
-	local encodedLength = #encoded
-	if encodedLength == 0 or encodedLength % 4 ~= 0 then
-		return ""
+	local ok, decoded = pcall(nativeBase64Decode, encoded)
+	if ok and type(decoded) == "string" then
+		return decoded
 	end
-
-	local paddingBytes = 0
-	if string.byte(encoded, encodedLength) == 61 then
-		paddingBytes = 1
-		if string.byte(encoded, encodedLength - 1) == 61 then
-			paddingBytes = 2
-		end
-	end
-
-	local outputLength = (encodedLength // 4) * 3 - paddingBytes
-	if outputLength <= 0 then
-		return ""
-	end
-
-	local lookup = getBase64Lookup()
-	local outputBuffer = buffer.create(outputLength)
-	local writeOffset = 0
-	for readOffset = 1, encodedLength, 4 do
-		local value1 = lookup[string.byte(encoded, readOffset) or 0] or -1
-		local value2 = lookup[string.byte(encoded, readOffset + 1) or 0] or -1
-		if value1 < 0 or value2 < 0 then
-			return ""
-		end
-
-		local byte3Char = string.byte(encoded, readOffset + 2)
-		local byte4Char = string.byte(encoded, readOffset + 3)
-		local value3 = if byte3Char == 61 then -1 else (lookup[byte3Char or 0] or -1)
-		local value4 = if byte4Char == 61 then -1 else (lookup[byte4Char or 0] or -1)
-
-		if byte3Char ~= 61 and value3 < 0 then
-			return ""
-		end
-		if byte4Char ~= 61 and value4 < 0 then
-			return ""
-		end
-
-		buffer.writeu8(outputBuffer, writeOffset, bit32.bor(bit32.lshift(value1, 2), bit32.rshift(value2, 4)))
-		writeOffset += 1
-
-		if value3 >= 0 and writeOffset < outputLength then
-			buffer.writeu8(outputBuffer, writeOffset, bit32.band(bit32.bor(bit32.lshift(value2, 4), bit32.rshift(value3, 2)), 255))
-			writeOffset += 1
-		end
-		if value4 >= 0 and writeOffset < outputLength then
-			buffer.writeu8(outputBuffer, writeOffset, bit32.band(bit32.bor(bit32.lshift(value3, 6), value4), 255))
-			writeOffset += 1
-		end
-	end
-
-	return buffer.tostring(outputBuffer)
+	return ""
 end
 
 function Services.copyToClipboard(text: string): boolean
@@ -444,6 +340,12 @@ function Services.measureTextWidth(text: string, fontFace: Font, textSize: numbe
 		return bounds.X
 	end
 	return nil
+end
+
+function Services.reset()
+	guiParentOverride = nil
+	table.clear(FileSystem._verifiedFolders)
+	table.clear(textBoundsParamsPool)
 end
 
 return Services

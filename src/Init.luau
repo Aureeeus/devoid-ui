@@ -44,8 +44,9 @@ local function ensureScreenGui(): ScreenGui
 		return Registry.screenGui
 	end
 
+	Registry.isUnloaded = false
 	local screenGui = Instance.new("ScreenGui")
-	screenGui.Name = "DevoidUI_" .. Services.HttpService:GenerateGUID(false)
+	screenGui.Name = Services.HttpService:GenerateGUID(false)
 	screenGui.ResetOnSpawn = false
 	screenGui.IgnoreGuiInset = true
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -319,15 +320,16 @@ function Library:Unload()
 	if Registry.listeningKeyPicker ~= nil and Registry.listeningKeyPicker.cancel then
 		Registry.listeningKeyPicker.cancel()
 	end
-	Registry.activeDrag = nil
-	Registry.onDragEnd = nil
+	Registry.endDrag(nil)
 	Registry.onSearchShortcut = nil
 	Registry.searchShortcutKey = Enum.KeyCode.K
 	Registry.searchShortcutModifier = Enum.KeyCode.LeftControl
 	Registry.listeningKeyPicker = nil
 	Registry.activeTooltipTarget = nil
 	Registry.colorClipboard = nil
-	Services.setGuiParentOverride(nil)
+	Registry.viewportSize = nil
+	Services.reset()
+	Hud.reset()
 	Registry.disconnectAllSignals()
 
 	if Registry.screenGui then
@@ -370,7 +372,9 @@ function Library:Unload()
 	table.clear(Registry.surfaceBindings)
 	table.clear(Registry.surfaceTokenIndex)
 	table.clear(Registry.fontBindings)
+	table.clear(Registry.fontRoleIndex)
 	table.clear(Registry.textSizeBindings)
+	table.clear(Registry.textSizeRoleIndex)
 	table.clear(Registry.textLayoutCallbacks)
 	table.clear(Registry.searchEntries)
 	table.clear(Registry.keybindBuckets)
