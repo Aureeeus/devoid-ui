@@ -17,10 +17,10 @@ local function __require(id: string): any
 end
 
 __modules["Core/Services"] = function()
-	-- Isolate SUNC executor globals and cross-executor aliases once at the adapter boundary.
+	-- Isolate SUNC executor globals and official aliases once at the adapter boundary.
 	local clonerefApi: any = cloneref or clonereference
 	local gethuiApi: any = gethui or get_hidden_gui
-	local getcustomassetApi: any = getcustomasset or getsynasset
+	local getcustomassetApi: any = getcustomasset
 	local httpLib: any = http
 	local requestApi: any = request or http_request or (if type(httpLib) == "table" then httpLib.request else nil)
 	local isfolderApi: any = isfolder
@@ -28,26 +28,14 @@ __modules["Core/Services"] = function()
 	local isfileApi: any = isfile
 	local readfileApi: any = readfile
 	local writefileApi: any = writefile
-	local delfileApi: any = delfile or deletefile
+	local delfileApi: any = delfile
 	local listfilesApi: any = listfiles
 	local setclipboardApi: any = setclipboard or toclipboard
 	local getgenvApi: any = getgenv
 	local drawingApi: any = Drawing
 	local drawingNewApi: any = if drawingApi ~= nil then drawingApi.new else nil
 	local cryptApi: any = crypt
-	local base64Lib: any = base64
-	local nativeBase64Decode: any = (
-		if type(cryptApi) == "table"
-			then (
-				cryptApi.base64decode
-				or cryptApi.base64_decode
-				or (if type(cryptApi.base64) == "table" then cryptApi.base64.decode else nil)
-			)
-			else nil
-	)
-		or base64decode
-		or base64_decode
-		or (if type(base64Lib) == "table" then base64Lib.decode else nil)
+	local nativeBase64Decode: any = (if type(cryptApi) == "table" then cryptApi.base64decode else nil) or base64decode
 
 	local function cloneService<T>(serviceName: string): T
 		local service = game:GetService(serviceName)
@@ -55,21 +43,6 @@ __modules["Core/Services"] = function()
 			return (clonerefApi(service) :: any) :: T
 		end
 		return (service :: any) :: T
-	end
-
-	local BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	local base64Lookup: { number }? = nil
-
-	local function getBase64Lookup(): { number }
-		if base64Lookup ~= nil then
-			return base64Lookup
-		end
-		local lookup = table.create(256, -1)
-		for index = 1, #BASE64_ALPHABET do
-			lookup[string.byte(BASE64_ALPHABET, index)] = index - 1
-		end
-		base64Lookup = lookup
-		return lookup
 	end
 
 	local Services = {
@@ -90,27 +63,6 @@ __modules["Core/Services"] = function()
 		guiParentOverride = container
 	end
 
-	local function getPlayerGui(waitForChildIfMissing: boolean): Instance?
-		local localPlayer: any = Services.Players.LocalPlayer
-		if localPlayer == nil then
-			return nil
-		end
-		local playerGui: Instance? = nil
-		if type(localPlayer.FindFirstChildOfClass) == "function" then
-			local ok, found = pcall(localPlayer.FindFirstChildOfClass, localPlayer, "PlayerGui")
-			if ok and found ~= nil then
-				playerGui = found
-			end
-		end
-		if playerGui == nil and waitForChildIfMissing and type(localPlayer.WaitForChild) == "function" then
-			local ok, found = pcall(localPlayer.WaitForChild, localPlayer, "PlayerGui", 5)
-			if ok and found ~= nil then
-				playerGui = found
-			end
-		end
-		return playerGui
-	end
-
 	function Services.getGuiParent(): Instance?
 		if guiParentOverride ~= nil then
 			return guiParentOverride
@@ -125,23 +77,14 @@ __modules["Core/Services"] = function()
 		if okCore and coreGui ~= nil then
 			return coreGui :: Instance
 		end
-		return getPlayerGui(false)
+		return nil
 	end
 
 	function Services.mountScreenGui(screenGui: ScreenGui): Instance?
 		local candidate = Services.getGuiParent()
 		if candidate ~= nil then
-			local ok = pcall(function()
-				screenGui.Parent = candidate
-			end)
-			if ok and screenGui.Parent ~= nil then
-				return screenGui.Parent
-			end
-		end
-		local playerGui = getPlayerGui(true)
-		if playerGui ~= nil then
 			pcall(function()
-				screenGui.Parent = playerGui
+				screenGui.Parent = candidate
 			end)
 		end
 		return screenGui.Parent
@@ -159,35 +102,43 @@ __modules["Core/Services"] = function()
 	end
 
 	function Services.httpGetBinary(url: string): (boolean, string)
-		if requestApi ~= nil then
-			local ok, response = pcall(requestApi, {
-				Url = url,
-				Method = "GET",
-			})
-			if ok and type(response) == "table" and type(response.Body) == "string" then
-				local succeeded = response.Success == true
-					or (response.Success == nil and type(response.StatusCode) == "number" and response.StatusCode >= 200 and response.StatusCode < 300)
-				if succeeded then
-					return true, response.Body
-				end
-			end
+		if requestApi == nil then
 			return false, ""
 		end
-
-		local okHttp, body = pcall(function()
-			return (game :: any):HttpGet(url)
-		end)
-		if okHttp and type(body) == "string" and #body > 0 then
-			return true, body
+		local ok, response = pcall(requestApi, {
+			Url = url,
+			Method = "GET",
+		})
+		if ok and type(response) == "table" and type(response.Body) == "string" then
+			local succeeded = response.Success == true
+				or (response.Success == nil and type(response.StatusCode) == "number" and response.StatusCode >= 200 and response.StatusCode < 300)
+			if succeeded then
+				return true, response.Body
+			end
 		end
 		return false, ""
 	end
 
-	local function normalizeFolderPath(rawPath: string): string
-		local trimmed = string.gsub(rawPath, "^%s*(.-)%s*$", "%1")
-		local forward = string.gsub(trimmed, "\\", "/")
-		local stripped = string.gsub(forward, "^%./+", "")
-		return (string.gsub(stripped, "/+$", ""))
+	function Services.normalizeRelativePath(rawPath: string?): string
+		if type(rawPath) ~= "string" then
+			return ""
+		end
+		local forward = string.gsub(rawPath, "\\", "/")
+		local segments: { string } = {}
+		for _, segment in string.split(forward, "/") do
+			local trimmed = string.gsub(segment, "^%s*(.-)%s*$", "%1")
+			if trimmed == "" or trimmed == "." then
+				continue
+			elseif trimmed == ".." then
+				-- Prevent path traversal outside the executor workspace root.
+				if #segments > 0 then
+					table.remove(segments)
+				end
+			else
+				table.insert(segments, trimmed)
+			end
+		end
+		return table.concat(segments, "/")
 	end
 
 	local FileSystem = {
@@ -223,15 +174,12 @@ __modules["Core/Services"] = function()
 		if isfolderApi == nil or makefolderApi == nil then
 			return false
 		end
-		local normalized = normalizeFolderPath(folderPath)
+		local normalized = Services.normalizeRelativePath(folderPath)
 		if normalized == "" then
 			return true
 		end
 		if FileSystem._verifiedFolders[normalized] then
-			local okCached, existsCached = pcall(isfolderApi, normalized)
-			if okCached and existsCached then
-				return true
-			end
+			return true
 		end
 		local current = ""
 		for _, segment in string.split(normalized, "/") do
@@ -239,18 +187,20 @@ __modules["Core/Services"] = function()
 				continue
 			end
 			current = if current == "" then segment else (current .. "/" .. segment)
-			local okCheck, exists = pcall(isfolderApi, current)
-			if not okCheck then
-				return false
-			end
-			if not exists then
-				local okMake = pcall(makefolderApi, current)
-				if not okMake then
+			if not FileSystem._verifiedFolders[current] then
+				local okCheck, exists = pcall(isfolderApi, current)
+				if not okCheck then
 					return false
 				end
+				if not exists then
+					local okMake = pcall(makefolderApi, current)
+					if not okMake then
+						return false
+					end
+				end
+				FileSystem._verifiedFolders[current] = true
 			end
 		end
-		FileSystem._verifiedFolders[normalized] = true
 		return true
 	end
 
@@ -328,68 +278,14 @@ __modules["Core/Services"] = function()
 	Services.FileSystem = FileSystem
 
 	function Services.base64Decode(encoded: string): string
-		if nativeBase64Decode ~= nil then
-			local ok, decoded = pcall(nativeBase64Decode, encoded)
-			if ok and type(decoded) == "string" then
-				return decoded
-			end
+		if nativeBase64Decode == nil then
 			return ""
 		end
-
-		local encodedLength = #encoded
-		if encodedLength == 0 or encodedLength % 4 ~= 0 then
-			return ""
+		local ok, decoded = pcall(nativeBase64Decode, encoded)
+		if ok and type(decoded) == "string" then
+			return decoded
 		end
-
-		local paddingBytes = 0
-		if string.byte(encoded, encodedLength) == 61 then
-			paddingBytes = 1
-			if string.byte(encoded, encodedLength - 1) == 61 then
-				paddingBytes = 2
-			end
-		end
-
-		local outputLength = (encodedLength // 4) * 3 - paddingBytes
-		if outputLength <= 0 then
-			return ""
-		end
-
-		local lookup = getBase64Lookup()
-		local outputBuffer = buffer.create(outputLength)
-		local writeOffset = 0
-		for readOffset = 1, encodedLength, 4 do
-			local value1 = lookup[string.byte(encoded, readOffset) or 0] or -1
-			local value2 = lookup[string.byte(encoded, readOffset + 1) or 0] or -1
-			if value1 < 0 or value2 < 0 then
-				return ""
-			end
-
-			local byte3Char = string.byte(encoded, readOffset + 2)
-			local byte4Char = string.byte(encoded, readOffset + 3)
-			local value3 = if byte3Char == 61 then -1 else (lookup[byte3Char or 0] or -1)
-			local value4 = if byte4Char == 61 then -1 else (lookup[byte4Char or 0] or -1)
-
-			if byte3Char ~= 61 and value3 < 0 then
-				return ""
-			end
-			if byte4Char ~= 61 and value4 < 0 then
-				return ""
-			end
-
-			buffer.writeu8(outputBuffer, writeOffset, bit32.bor(bit32.lshift(value1, 2), bit32.rshift(value2, 4)))
-			writeOffset += 1
-
-			if value3 >= 0 and writeOffset < outputLength then
-				buffer.writeu8(outputBuffer, writeOffset, bit32.band(bit32.bor(bit32.lshift(value2, 4), bit32.rshift(value3, 2)), 255))
-				writeOffset += 1
-			end
-			if value4 >= 0 and writeOffset < outputLength then
-				buffer.writeu8(outputBuffer, writeOffset, bit32.band(bit32.bor(bit32.lshift(value3, 6), value4), 255))
-				writeOffset += 1
-			end
-		end
-
-		return buffer.tostring(outputBuffer)
+		return ""
 	end
 
 	function Services.copyToClipboard(text: string): boolean
@@ -463,6 +359,12 @@ __modules["Core/Services"] = function()
 		return nil
 	end
 
+	function Services.reset()
+		guiParentOverride = nil
+		table.clear(FileSystem._verifiedFolders)
+		table.clear(textBoundsParamsPool)
+	end
+
 	return Services
 end
 
@@ -526,13 +428,17 @@ __modules["Core/Registry"] = function()
 		surfaceBindings = {} :: { [Instance]: { [string]: string } },
 		surfaceTokenIndex = {} :: { [string]: { [Instance]: { [string]: boolean } } },
 		fontBindings = {} :: { [Instance]: string },
+		fontRoleIndex = {} :: { [string]: { [Instance]: boolean } },
 		textSizeBindings = {} :: { [Instance]: TextSizeBinding },
+		textSizeRoleIndex = {} :: { [string]: { [Instance]: boolean } },
 		textLayoutCallbacks = {} :: { [any]: () -> () },
 		activeTweens = {} :: { [Instance]: any },
 		blurEffect = nil :: BlurEffect?,
 		activePopover = nil :: ActivePopover?,
 		activeDrag = nil :: ((pointerX: number, pointerY: number) -> ())?,
+		activeDragOwner = nil :: any,
 		onDragEnd = nil :: (() -> ())?,
+		viewportSize = nil :: Vector2?,
 		onSearchShortcut = nil :: (() -> ())?,
 		searchShortcutKey = Enum.KeyCode.K :: Enum.KeyCode?,
 		searchShortcutModifier = Enum.KeyCode.LeftControl :: Enum.KeyCode?,
@@ -660,6 +566,36 @@ __modules["Core/Registry"] = function()
 			Registry.keybindBuckets[newKey] = bucket
 		end
 		bucket[entry] = true
+	end
+
+	function Registry.beginDrag(
+		owner: any,
+		onMove: (pointerX: number, pointerY: number) -> (),
+		onEnd: (() -> ())?
+	)
+		local previousOnEnd = Registry.onDragEnd
+		Registry.activeDrag = nil
+		Registry.activeDragOwner = nil
+		Registry.onDragEnd = nil
+		if previousOnEnd ~= nil then
+			previousOnEnd()
+		end
+		Registry.activeDragOwner = owner
+		Registry.activeDrag = onMove
+		Registry.onDragEnd = onEnd
+	end
+
+	function Registry.endDrag(expectedOwner: any?)
+		if expectedOwner ~= nil and Registry.activeDragOwner ~= expectedOwner then
+			return
+		end
+		local activeOnEnd = Registry.onDragEnd
+		Registry.activeDrag = nil
+		Registry.activeDragOwner = nil
+		Registry.onDragEnd = nil
+		if activeOnEnd ~= nil then
+			activeOnEnd()
+		end
 	end
 
 	function Registry.disconnectAllSignals()
@@ -804,6 +740,10 @@ __modules["Core/Theme"] = function()
 		return ((channel + 0.055) / 1.055) ^ 2.4
 	end
 
+	local roleSizeMap = DEFAULT_ROLE_SIZES :: { [string]: number }
+	local currentRoleSizes = Theme.RoleSizes :: { [string]: number }
+	local fontPackMap = Theme.Fonts :: { [string]: Font }
+
 	function Theme.getColor(tokenName: string): Color3
 		if tokenName == "AccentDark" then
 			return Theme.getDarkerColor(Theme.Current.AccentPrimary)
@@ -814,7 +754,7 @@ __modules["Core/Theme"] = function()
 			end
 			return canvas:Lerp(COLOR_BLACK, 0.55)
 		end
-		local color = (Theme.Current :: any)[tokenName]
+		local color = (Theme.Current :: { [string]: Color3 })[tokenName]
 		if color ~= nil then
 			return color
 		end
@@ -836,7 +776,7 @@ __modules["Core/Theme"] = function()
 	end
 
 	function Theme.getSurfaceValue(tokenName: string): number
-		local value = (Theme.CurrentSurface :: any)[tokenName]
+		local value = (Theme.CurrentSurface :: { [string]: number })[tokenName]
 		if type(value) == "number" then
 			return value
 		end
@@ -967,18 +907,36 @@ __modules["Core/Theme"] = function()
 		Registry.surfaceBindings[instance] = nil
 	end
 
-	local function isBindingAlive(instance: Instance): boolean
-		local screenGui = Registry.screenGui
-		if screenGui then
-			return instance == screenGui or instance:IsDescendantOf(screenGui)
+	local function addToRoleIndex(
+		roleIndex: { [string]: { [Instance]: boolean } },
+		roleName: string,
+		instance: Instance
+	)
+		local bucket = roleIndex[roleName]
+		if bucket == nil then
+			bucket = {}
+			roleIndex[roleName] = bucket
 		end
-		return instance.Parent ~= nil
+		bucket[instance] = true
 	end
 
-	local function sweepDeadBindings(bindings: { [Instance]: any }, deadList: { Instance })
-		for _, deadInstance in deadList do
-			bindings[deadInstance] = nil
+	local function removeFromRoleIndex(
+		roleIndex: { [string]: { [Instance]: boolean } },
+		roleName: string,
+		instance: Instance
+	)
+		local bucket = roleIndex[roleName]
+		if bucket == nil then
+			return
 		end
+		bucket[instance] = nil
+		if next(bucket) == nil then
+			roleIndex[roleName] = nil
+		end
+	end
+
+	local function isBindingAlive(instance: Instance): boolean
+		return instance.Parent ~= nil
 	end
 
 	function Theme.unbindInstance(instance: Instance)
@@ -991,8 +949,18 @@ __modules["Core/Theme"] = function()
 			Registry.themeBindings[instance] = nil
 		end
 		Theme.unbindSurface(instance)
-		Registry.fontBindings[instance] = nil
-		Registry.textSizeBindings[instance] = nil
+		local fontRole = Registry.fontBindings[instance]
+		if fontRole ~= nil then
+			removeFromRoleIndex(Registry.fontRoleIndex, fontRole, instance)
+			Registry.fontBindings[instance] = nil
+		end
+		local sizeBinding = Registry.textSizeBindings[instance]
+		if sizeBinding ~= nil then
+			if sizeBinding.role ~= nil and sizeBinding.override == nil then
+				removeFromRoleIndex(Registry.textSizeRoleIndex, sizeBinding.role, instance)
+			end
+			Registry.textSizeBindings[instance] = nil
+		end
 		Registry.textLayoutCallbacks[instance] = nil
 	end
 
@@ -1121,10 +1089,27 @@ __modules["Core/Theme"] = function()
 	end
 
 	local function resolveTextRole(baseSize: number, explicitRole: string?): string?
-		if explicitRole ~= nil and (DEFAULT_ROLE_SIZES :: any)[explicitRole] ~= nil then
+		if explicitRole ~= nil and roleSizeMap[explicitRole] ~= nil then
 			return explicitRole
 		end
 		return BASE_SIZE_TO_ROLE[baseSize]
+	end
+
+	local function syncTextSizeRoleIndex(
+		instance: Instance,
+		oldRole: string?,
+		oldOverride: number?,
+		newRole: string?,
+		newOverride: number?
+	)
+		local wasIndexed = oldRole ~= nil and oldOverride == nil
+		local shouldIndex = newRole ~= nil and newOverride == nil
+		if wasIndexed and (not shouldIndex or oldRole ~= newRole) then
+			removeFromRoleIndex(Registry.textSizeRoleIndex, oldRole :: string, instance)
+		end
+		if shouldIndex and (not wasIndexed or oldRole ~= newRole) then
+			addToRoleIndex(Registry.textSizeRoleIndex, newRole :: string, instance)
+		end
 	end
 
 	function Theme.getScaledTextSize(baseSize: number, role: string?, override: number?): number
@@ -1134,7 +1119,7 @@ __modules["Core/Theme"] = function()
 		else
 			local resolvedRole = resolveTextRole(baseSize, role)
 			if resolvedRole ~= nil then
-				resolvedBase = (Theme.RoleSizes :: any)[resolvedRole]
+				resolvedBase = currentRoleSizes[resolvedRole]
 			end
 		end
 		return math.max(MIN_TEXT_SIZE, math.round(resolvedBase * Theme.TextScale))
@@ -1144,16 +1129,25 @@ __modules["Core/Theme"] = function()
 		if type(baseSize) ~= "number" or baseSize ~= baseSize then
 			return
 		end
+		local previous = Registry.textSizeBindings[instance]
 		local resolvedRole = resolveTextRole(baseSize, role)
 		local sanitizedOverride = if type(override) == "number" and override == override
 			then Theme.clampTextSize(override)
 			else nil
+		syncTextSizeRoleIndex(
+			instance,
+			if previous then previous.role else nil,
+			if previous then previous.override else nil,
+			resolvedRole,
+			sanitizedOverride
+		)
 		Registry.textSizeBindings[instance] = {
 			baseSize = baseSize,
 			role = resolvedRole,
 			override = sanitizedOverride,
 		}
-		;(instance :: any).TextSize = Theme.getScaledTextSize(baseSize, resolvedRole, sanitizedOverride)
+		local target = instance :: any
+		target.TextSize = Theme.getScaledTextSize(baseSize, resolvedRole, sanitizedOverride)
 	end
 
 	function Theme.setInstanceTextSize(instance: Instance, size: number?, suppressLayoutBroadcast: boolean?): boolean
@@ -1162,10 +1156,15 @@ __modules["Core/Theme"] = function()
 			if existing == nil or existing.override == nil then
 				return true
 			end
+			syncTextSizeRoleIndex(instance, existing.role, existing.override, existing.role, nil)
 			existing.override = nil
-			;(instance :: any).TextSize = Theme.getScaledTextSize(existing.baseSize, existing.role, nil)
+			local target = instance :: any
+			target.TextSize = Theme.getScaledTextSize(existing.baseSize, existing.role, nil)
 			if not suppressLayoutBroadcast then
-				notifyTextLayoutCallbacks()
+				local callback = Registry.textLayoutCallbacks[instance]
+				if callback ~= nil then
+					callback()
+				end
 			end
 			return true
 		end
@@ -1184,11 +1183,16 @@ __modules["Core/Theme"] = function()
 			if existing.override == clamped then
 				return true
 			end
+			syncTextSizeRoleIndex(instance, existing.role, existing.override, existing.role, clamped)
 			existing.override = clamped
 		end
-		;(instance :: any).TextSize = Theme.getScaledTextSize(existing.baseSize, existing.role, clamped)
+		local target = instance :: any
+		target.TextSize = Theme.getScaledTextSize(existing.baseSize, existing.role, clamped)
 		if not suppressLayoutBroadcast then
-			notifyTextLayoutCallbacks()
+			local callback = Registry.textLayoutCallbacks[instance]
+			if callback ~= nil then
+				callback()
+			end
 		end
 		return true
 	end
@@ -1196,20 +1200,37 @@ __modules["Core/Theme"] = function()
 	function Theme.refreshTextSizes(dirtyRoles: { [string]: boolean }?)
 		local deadInstances: { Instance } = {}
 		local updatedAny = false
-		for instance, binding in Registry.textSizeBindings do
-			if not isBindingAlive(instance) then
-				table.insert(deadInstances, instance)
-				continue
-			end
-			if dirtyRoles ~= nil then
-				if binding.override ~= nil or binding.role == nil or not dirtyRoles[binding.role] then
+		if dirtyRoles ~= nil then
+			for roleName in dirtyRoles do
+				local bucket = Registry.textSizeRoleIndex[roleName]
+				if bucket == nil then
 					continue
 				end
+				for instance in bucket do
+					if not isBindingAlive(instance) then
+						table.insert(deadInstances, instance)
+						continue
+					end
+					local binding = Registry.textSizeBindings[instance]
+					if binding ~= nil and binding.override == nil then
+						local target = instance :: any
+						target.TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, nil)
+						updatedAny = true
+					end
+				end
 			end
-			;(instance :: any).TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, binding.override)
-			updatedAny = true
+		else
+			for instance, binding in Registry.textSizeBindings do
+				if not isBindingAlive(instance) then
+					table.insert(deadInstances, instance)
+					continue
+				end
+				local target = instance :: any
+				target.TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, binding.override)
+				updatedAny = true
+			end
 		end
-		sweepDeadBindings(Registry.textSizeBindings, deadInstances)
+		Theme.unbindInstances(deadInstances)
 		if updatedAny then
 			notifyTextLayoutCallbacks()
 		end
@@ -1234,12 +1255,13 @@ __modules["Core/Theme"] = function()
 		end
 		local dirtyRoles: { [string]: boolean } = {}
 		local changed = false
-		for roleName in DEFAULT_ROLE_SIZES :: { [string]: number } do
-			local rawValue = (sizes :: any)[roleName]
+		local inputMap = sizes :: { [string]: number? }
+		for roleName in roleSizeMap do
+			local rawValue = inputMap[roleName]
 			if type(rawValue) == "number" and rawValue == rawValue then
 				local clamped = Theme.clampTextSize(rawValue)
-				if (Theme.RoleSizes :: any)[roleName] ~= clamped then
-					(Theme.RoleSizes :: any)[roleName] = clamped
+				if currentRoleSizes[roleName] ~= clamped then
+					currentRoleSizes[roleName] = clamped
 					dirtyRoles[roleName] = true
 					changed = true
 				end
@@ -1253,33 +1275,62 @@ __modules["Core/Theme"] = function()
 
 	function Theme.resetTextSizes()
 		Theme.TextScale = 1
-		for roleName, defaultVal in DEFAULT_ROLE_SIZES do
-			(Theme.RoleSizes :: any)[roleName] = defaultVal
+		for roleName, defaultVal in roleSizeMap do
+			currentRoleSizes[roleName] = defaultVal
 		end
+	end
+
+	local function setFontBinding(instance: Instance, role: string)
+		local previousRole = Registry.fontBindings[instance]
+		if previousRole ~= nil and previousRole ~= role then
+			removeFromRoleIndex(Registry.fontRoleIndex, previousRole, instance)
+		end
+		Registry.fontBindings[instance] = role
+		addToRoleIndex(Registry.fontRoleIndex, role, instance)
 	end
 
 	function Theme.registerFont(instance: Instance, role: string)
-		local fontFace = (Theme.Fonts :: any)[role]
+		local fontFace = fontPackMap[role]
 		if fontFace == nil then
 			return
 		end
-		Registry.fontBindings[instance] = role
-		;(instance :: any).FontFace = fontFace
+		setFontBinding(instance, role)
+		local target = instance :: any
+		target.FontFace = fontFace
 	end
 
-	function Theme.refreshFonts()
+	function Theme.refreshFonts(dirtyRoles: { [string]: boolean }?)
 		local deadInstances: { Instance } = {}
-		for instance, role in Registry.fontBindings do
-			if not isBindingAlive(instance) then
-				table.insert(deadInstances, instance)
-				continue
+		if dirtyRoles ~= nil then
+			for roleName in dirtyRoles do
+				local bucket = Registry.fontRoleIndex[roleName]
+				local fontFace = fontPackMap[roleName]
+				if bucket == nil or fontFace == nil then
+					continue
+				end
+				for instance in bucket do
+					if not isBindingAlive(instance) then
+						table.insert(deadInstances, instance)
+						continue
+					end
+					local target = instance :: any
+					target.FontFace = fontFace
+				end
 			end
-			local fontFace = (Theme.Fonts :: any)[role]
-			if fontFace ~= nil then
-				(instance :: any).FontFace = fontFace
+		else
+			for instance, role in Registry.fontBindings do
+				if not isBindingAlive(instance) then
+					table.insert(deadInstances, instance)
+					continue
+				end
+				local fontFace = fontPackMap[role]
+				if fontFace ~= nil then
+					local target = instance :: any
+					target.FontFace = fontFace
+				end
 			end
 		end
-		sweepDeadBindings(Registry.fontBindings, deadInstances)
+		Theme.unbindInstances(deadInstances)
 		notifyTextLayoutCallbacks()
 	end
 
@@ -1367,7 +1418,11 @@ __modules["Core/Theme"] = function()
 		Theme.Fonts.PrimaryBold = pack.PrimaryBold
 		Theme.CurrentFontName = resolvedName or "custom"
 		rebuildFontLookup()
-		Theme.refreshFonts()
+		Theme.refreshFonts({
+			Primary = true,
+			PrimaryMedium = true,
+			PrimaryBold = true,
+		})
 		return true
 	end
 
@@ -1378,7 +1433,7 @@ __modules["Core/Theme"] = function()
 		end
 		Theme.Fonts.Mono = pack.Primary
 		rebuildFontLookup()
-		Theme.refreshFonts()
+		Theme.refreshFonts({ Mono = true })
 		return true
 	end
 
@@ -1398,18 +1453,30 @@ __modules["Core/Theme"] = function()
 		return true
 	end
 
-	function Theme.create(className: string, properties: { [string]: any }, tokenMap: { [string]: string }?): Instance
+	function Theme.create(
+		className: string,
+		properties: { [string]: any },
+		tokenMap: { [string]: string }?,
+		fontRole: Types.FontRole?
+	): Instance
 		local instance = Instance.new(className)
+		local target = instance :: any
 		for propertyName, value in properties do
 			if propertyName ~= "Parent" then
-				(instance :: any)[propertyName] = value
+				target[propertyName] = value
 			end
 		end
 
-		if properties.FontFace ~= nil then
+		if fontRole ~= nil then
+			local roleFont = fontPackMap[fontRole]
+			if roleFont ~= nil then
+				target.FontFace = roleFont
+				setFontBinding(instance, fontRole)
+			end
+		elseif properties.FontFace ~= nil then
 			local role = Theme._fontToRole[properties.FontFace]
 			if role then
-				Registry.fontBindings[instance] = role
+				setFontBinding(instance, role)
 			end
 		end
 
@@ -1468,7 +1535,7 @@ __modules["Core/Theme"] = function()
 		end
 
 		Theme.CurrentPresetName = key
-		local currentTheme = Theme.Current :: any
+		local currentTheme = Theme.Current :: { [string]: Color3 }
 		local dirtyThemeTokens: { [string]: boolean } = {}
 		local hasDirtyTheme = false
 		for tokenName, colorValue in preset do
@@ -1480,7 +1547,7 @@ __modules["Core/Theme"] = function()
 			end
 		end
 
-		local currentSurface = Theme.CurrentSurface :: any
+		local currentSurface = Theme.CurrentSurface :: { [string]: number }
 		local dirtySurfaceTokens: { [string]: boolean } = {}
 		local hasDirtySurface = false
 		local blurChanged = false
@@ -1509,7 +1576,7 @@ __modules["Core/Theme"] = function()
 	end
 
 	function Theme.setToken(tokenName: string, colorValue: Color3)
-		local currentTheme = Theme.Current :: any
+		local currentTheme = Theme.Current :: { [string]: Color3 }
 		local existing = currentTheme[tokenName]
 		if existing ~= nil and colorsEqual(existing, colorValue) then
 			return
@@ -1519,7 +1586,7 @@ __modules["Core/Theme"] = function()
 	end
 
 	function Theme.setTokens(tokenUpdates: { [string]: Color3 })
-		local currentTheme = Theme.Current :: any
+		local currentTheme = Theme.Current :: { [string]: Color3 }
 		local dirtyTokens: { [string]: boolean } = {}
 		local hasDirty = false
 		for tokenName, colorValue in tokenUpdates do
@@ -1593,22 +1660,6 @@ __modules["Components/Common"] = function()
 		NumberSequenceKeypoint.new(1, 1),
 	})
 
-	local tweenInfoCache: { [string]: TweenInfo } = {}
-
-	local function getCachedTweenInfo(
-		durationSeconds: number,
-		easingStyle: Enum.EasingStyle,
-		easingDirection: Enum.EasingDirection
-	): TweenInfo
-		local cacheKey = string.format("%.3f_%s_%s", durationSeconds, easingStyle.Name, easingDirection.Name)
-		local cached = tweenInfoCache[cacheKey]
-		if not cached then
-			cached = TweenInfo.new(durationSeconds, easingStyle, easingDirection)
-			tweenInfoCache[cacheKey] = cached
-		end
-		return cached
-	end
-
 	function Common.tween(
 		instance: Instance,
 		durationSeconds: number,
@@ -1630,7 +1681,7 @@ __modules["Components/Common"] = function()
 			return
 		end
 
-		local tweenInfo = getCachedTweenInfo(
+		local tweenInfo = TweenInfo.new(
 			durationSeconds,
 			easingStyle or Enum.EasingStyle.Quint,
 			easingDirection or Enum.EasingDirection.Out
@@ -2003,9 +2054,8 @@ __modules["Components/Common"] = function()
 				Parent = header,
 			}, {
 				TextColor3 = "TextPrimary",
-			}) :: TextLabel
+			}, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium") :: TextLabel
 			Common.applyTextStroke(titleLabel)
-			Theme.registerFont(titleLabel, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium")
 
 			local rightRule = Theme.create("Frame", {
 				Name = "HeaderRuleRight",
@@ -2115,9 +2165,8 @@ __modules["Components/Common"] = function()
 			Parent = header,
 		}, {
 			TextColor3 = "TextPrimary",
-		}) :: TextLabel
+		}, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium") :: TextLabel
 		Common.applyTextStroke(titleLabel)
-		Theme.registerFont(titleLabel, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium")
 
 		local rightRule = Theme.create("Frame", {
 			Name = "HeaderRuleRight",
@@ -2171,12 +2220,30 @@ __modules["Components/Common"] = function()
 		return KEY_DISPLAY_NAMES[rawName] or string.lower(rawName)
 	end
 
+	export type PreparedQueryTerm = {
+		text: string,
+		length: number,
+		maxEdits: number,
+		bytes: { number },
+	}
+
+	export type PreparedSearchQuery = {
+		normalized: string,
+		isMultiWord: boolean,
+		terms: { PreparedQueryTerm },
+	}
+
 	local fuzzyBuffers = {
 		prevPrevRow = {} :: { number },
 		prevRow = {} :: { number },
 		currRow = {} :: { number },
-		queryBytes = {} :: { number },
-		queryTokens = {} :: { string },
+	}
+
+	local preparedTermPool: { PreparedQueryTerm } = {}
+	local preparedQueryBuffer: PreparedSearchQuery = {
+		normalized = "",
+		isMultiWord = false,
+		terms = {},
 	}
 
 	local FUZZY_INF_COST = 999999
@@ -2188,6 +2255,37 @@ __modules["Components/Common"] = function()
 			return 1
 		end
 		return 2
+	end
+
+	local function populatePreparedTerm(termIndex: number, termText: string): PreparedQueryTerm
+		local slot = preparedTermPool[termIndex]
+		if slot == nil then
+			slot = {
+				text = "",
+				length = 0,
+				maxEdits = 0,
+				bytes = {},
+			}
+			preparedTermPool[termIndex] = slot
+		end
+		local termLength = #termText
+		slot.text = termText
+		slot.length = termLength
+		slot.maxEdits = resolveMaxFuzzyEdits(termLength)
+		local byteBuffer = slot.bytes
+		for index = 1, termLength do
+			byteBuffer[index] = string.byte(termText, index)
+		end
+		return slot
+	end
+
+	local function scoreDirectMatch(fullLowerText: string, matchStart: number): number
+		if matchStart == 1 then
+			return 0
+		end
+		local prevByte = string.byte(fullLowerText, matchStart - 1)
+		local isWordBoundary = prevByte == 32 or prevByte == 95 or prevByte == 45 or prevByte == 47
+		return if isWordBoundary then 0.2 else 0.5
 	end
 
 	local function computeBoundedDamerauScore(
@@ -2279,35 +2377,13 @@ __modules["Components/Common"] = function()
 		return nil
 	end
 
-	local function matchSingleQueryTerm(
-		term: string,
-		fullLowerText: string,
-		wordTokens: { string }
-	): number?
-		local matchStart = string.find(fullLowerText, term, 1, true)
-		if matchStart ~= nil then
-			if matchStart == 1 then
-				return 0
-			end
-			local prevByte = string.byte(fullLowerText, matchStart - 1)
-			local isWordBoundary = prevByte == 32 or prevByte == 95 or prevByte == 45 or prevByte == 47
-			return if isWordBoundary then 0.2 else 0.5
-		end
-
-		local termLength = #term
-		local maxEdits = resolveMaxFuzzyEdits(termLength)
-		if maxEdits == 0 then
+	local function fuzzyScorePreparedTerm(term: PreparedQueryTerm, wordTokens: { string }): number?
+		if term.maxEdits == 0 then
 			return nil
 		end
-
-		local queryBytes = fuzzyBuffers.queryBytes
-		for index = 1, termLength do
-			queryBytes[index] = string.byte(term, index)
-		end
-
 		local bestFuzzyScore: number? = nil
 		for _, token in wordTokens do
-			local tokenDistance = computeBoundedDamerauScore(queryBytes, termLength, token, maxEdits)
+			local tokenDistance = computeBoundedDamerauScore(term.bytes, term.length, token, term.maxEdits)
 			if tokenDistance ~= nil then
 				local score = 1 + tokenDistance
 				if bestFuzzyScore == nil or score < bestFuzzyScore then
@@ -2316,6 +2392,114 @@ __modules["Components/Common"] = function()
 			end
 		end
 		return bestFuzzyScore
+	end
+
+	local function matchesPreparedTerm(
+		term: PreparedQueryTerm,
+		fullLowerText: string,
+		wordTokens: { string }
+	): boolean
+		if string.find(fullLowerText, term.text, 1, true) ~= nil then
+			return true
+		end
+		if term.maxEdits == 0 then
+			return false
+		end
+		for _, token in wordTokens do
+			if computeBoundedDamerauScore(term.bytes, term.length, token, term.maxEdits) ~= nil then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- Reuses a shared synchronous query buffer so filtering N entries incurs zero O(N*M) allocations.
+	function Common.prepareSearchQuery(rawQuery: string): PreparedSearchQuery
+		local normalized = string.lower((string.gsub(rawQuery, "^%s*(.-)%s*$", "%1")))
+		local terms = preparedQueryBuffer.terms
+		table.clear(terms)
+		preparedQueryBuffer.normalized = normalized
+
+		if normalized == "" then
+			preparedQueryBuffer.isMultiWord = false
+			return preparedQueryBuffer
+		end
+
+		if string.find(normalized, " ", 1, true) == nil then
+			preparedQueryBuffer.isMultiWord = false
+			terms[1] = populatePreparedTerm(1, normalized)
+			return preparedQueryBuffer
+		end
+
+		preparedQueryBuffer.isMultiWord = true
+		local count = 0
+		for termText in string.gmatch(normalized, "%S+") do
+			count += 1
+			terms[count] = populatePreparedTerm(count, termText)
+		end
+		return preparedQueryBuffer
+	end
+
+	function Common.matchesPreparedSearch(
+		prepared: PreparedSearchQuery,
+		fullLowerText: string,
+		wordTokens: { string }
+	): boolean
+		if prepared.normalized == "" then
+			return true
+		end
+		local terms = prepared.terms
+		if not prepared.isMultiWord then
+			return matchesPreparedTerm(terms[1], fullLowerText, wordTokens)
+		end
+		if string.find(fullLowerText, prepared.normalized, 1, true) ~= nil then
+			return true
+		end
+		for _, term in terms do
+			if not matchesPreparedTerm(term, fullLowerText, wordTokens) then
+				return false
+			end
+		end
+		return true
+	end
+
+	function Common.scorePreparedSearch(
+		prepared: PreparedSearchQuery,
+		fullLowerText: string,
+		wordTokens: { string }
+	): number?
+		if prepared.normalized == "" then
+			return 0
+		end
+
+		local directStart = string.find(fullLowerText, prepared.normalized, 1, true)
+		if directStart ~= nil then
+			return scoreDirectMatch(fullLowerText, directStart)
+		end
+
+		local terms = prepared.terms
+		if not prepared.isMultiWord then
+			return fuzzyScorePreparedTerm(terms[1], wordTokens)
+		end
+		if #terms == 0 then
+			return nil
+		end
+
+		local totalScore = 0
+		for _, term in terms do
+			local matchStart = string.find(fullLowerText, term.text, 1, true)
+			local termScore: number?
+			if matchStart ~= nil then
+				termScore = scoreDirectMatch(fullLowerText, matchStart)
+			else
+				termScore = fuzzyScorePreparedTerm(term, wordTokens)
+			end
+			if termScore == nil then
+				return nil
+			end
+			totalScore += termScore
+		end
+		return totalScore / #terms
 	end
 
 	function Common.tokenizeWords(text: string): { string }
@@ -2331,45 +2515,14 @@ __modules["Components/Common"] = function()
 		fullLowerText: string,
 		wordTokens: { string }
 	): number?
-		if normalizedQuery == "" then
-			return 0
-		end
-
-		local directStart = string.find(fullLowerText, normalizedQuery, 1, true)
-		if directStart ~= nil then
-			if directStart == 1 then
-				return 0
-			end
-			local prevByte = string.byte(fullLowerText, directStart - 1)
-			local isWordBoundary = prevByte == 32 or prevByte == 95 or prevByte == 45 or prevByte == 47
-			return if isWordBoundary then 0.2 else 0.5
-		end
-
-		if string.find(normalizedQuery, " ", 1, true) == nil then
-			return matchSingleQueryTerm(normalizedQuery, fullLowerText, wordTokens)
-		end
-
-		local queryTokens = fuzzyBuffers.queryTokens
-		table.clear(queryTokens)
-		for term in string.gmatch(normalizedQuery, "%S+") do
-			table.insert(queryTokens, term)
-		end
-		if #queryTokens == 0 then
-			return nil
-		end
-
-		local totalScore = 0
-		for _, term in queryTokens do
-			local termScore = matchSingleQueryTerm(term, fullLowerText, wordTokens)
-			if termScore == nil then
-				return nil
-			end
-			totalScore += termScore
-		end
-		return totalScore / #queryTokens
+		return Common.scorePreparedSearch(Common.prepareSearchQuery(normalizedQuery), fullLowerText, wordTokens)
 	end
 
 	function Common.getViewportSize(guiObject: Instance?): Vector2?
+		if Registry.viewportSize ~= nil and Registry.viewportSize.X > 0 and Registry.viewportSize.Y > 0 then
+			return Registry.viewportSize
+		end
+
 		local current: Instance? = guiObject
 		while current ~= nil do
 			if current.ClassName == "ScreenGui" then
@@ -2476,7 +2629,7 @@ __modules["Components/Common"] = function()
 			local dragStartX = input.Position.X
 			local dragStartY = input.Position.Y
 			local startPosition = targetFrame.Position
-			Registry.activeDrag = function(pointerX: number, pointerY: number)
+			Registry.beginDrag(targetFrame, function(pointerX: number, pointerY: number)
 				local candidate = UDim2.new(
 					startPosition.X.Scale,
 					startPosition.X.Offset + (pointerX - dragStartX),
@@ -2493,7 +2646,7 @@ __modules["Components/Common"] = function()
 				if onDragged then
 					onDragged()
 				end
-			end
+			end)
 		end)
 	end
 
@@ -2914,12 +3067,7 @@ __modules["Core/Overlay"] = function()
 
 		Registry.trackSignal(Services.UserInputService.InputEnded:Connect(function(input, _gameProcessed)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 then
-				Registry.activeDrag = nil
-				local onDragEnd = Registry.onDragEnd
-				if onDragEnd then
-					Registry.onDragEnd = nil
-					onDragEnd()
-				end
+				Registry.endDrag(nil)
 			end
 
 			-- Always dispatch InputEnded regardless of gameProcessed so Hold keybinds never stick when focus changes.
@@ -3272,7 +3420,7 @@ __modules["Core/Serializer"] = function()
 		end
 
 		-- Sort entries deterministically so saved JSON diffs remain clean and predictable.
-		table.sort(entries, function(left, right)
+		table.sort(entries, function(left: Types.ConfigEntry, right: Types.ConfigEntry)
 			if left.type ~= right.type then
 				return left.type < right.type
 			end
@@ -3392,6 +3540,7 @@ __modules["Core/Icons"] = function()
 	type PendingEntry = {
 		iconSource: string,
 		onResolved: (assetId: string) -> (),
+		owner: Instance?,
 	}
 
 	type EmbeddedAssetEntry = {
@@ -3406,6 +3555,7 @@ __modules["Core/Icons"] = function()
 		embeddedAssets = {} :: { [string]: EmbeddedAssetEntry },
 		resolvedCache = {} :: { [string]: string },
 		inFlight = {} :: { [string]: { (assetId: string) -> () } },
+		_verifiedLocalFiles = {} :: { [string]: boolean },
 		_pending = {} :: { PendingEntry },
 	}
 
@@ -3452,10 +3602,20 @@ __modules["Core/Icons"] = function()
 	end
 
 	local function tryResolveLocalFile(filePath: string): string?
+		if Icons._verifiedLocalFiles[filePath] then
+			if not Services.FileSystem.safeIsFile(filePath) then
+				Icons._verifiedLocalFiles[filePath] = nil
+				return nil
+			end
+			local cachedAssetId = Services.getCustomAsset(filePath)
+			return if cachedAssetId ~= "" then cachedAssetId else nil
+		end
+
 		local okRead, bytes = Services.FileSystem.safeReadFile(filePath)
 		if not okRead or detectImageExtension(bytes) == nil then
 			return nil
 		end
+		Icons._verifiedLocalFiles[filePath] = true
 		local assetId = Services.getCustomAsset(filePath)
 		if assetId == "" then
 			return nil
@@ -3481,31 +3641,43 @@ __modules["Core/Icons"] = function()
 		if hasImageExt or hasSlash then
 			local directWithExt = if hasImageExt then normalized else (normalized .. ".png")
 			addUniqueCandidate(candidates, seen, directWithExt)
-			addUniqueCandidate(candidates, seen, string.lower(directWithExt))
+			local lowerDirect = string.lower(directWithExt)
+			if lowerDirect ~= directWithExt then
+				addUniqueCandidate(candidates, seen, lowerDirect)
+			end
 
 			local fileName = if hasImageExt then baseName else (baseName .. ".png")
 			local lowerFileName = if hasImageExt then string.lower(baseName) else (lowerStem .. ".png")
-			for _, folder in { Icons.Folder, "assets/icons", "icons" } do
+			for _, folder in { Icons.Folder, "assets/icons" } do
 				if folder ~= "" then
 					addUniqueCandidate(candidates, seen, folder .. "/" .. fileName)
-					addUniqueCandidate(candidates, seen, folder .. "/" .. lowerFileName)
+					if lowerFileName ~= fileName then
+						addUniqueCandidate(candidates, seen, folder .. "/" .. lowerFileName)
+					end
 				end
 			end
 			addUniqueCandidate(candidates, seen, fileName)
-			addUniqueCandidate(candidates, seen, lowerFileName)
+			if lowerFileName ~= fileName then
+				addUniqueCandidate(candidates, seen, lowerFileName)
+			end
 		else
 			local safeName = Serializer.sanitizeFileName(normalized)
 			if safeName ~= "" then
 				local safeLower = string.lower(safeName)
+				local tryLower = safeLower ~= safeName
 				for _, ext in { ".png", ".jpg" } do
-					for _, folder in { Icons.Folder, "assets/icons", "icons" } do
+					for _, folder in { Icons.Folder, "assets/icons" } do
 						if folder ~= "" then
 							addUniqueCandidate(candidates, seen, folder .. "/" .. safeName .. ext)
-							addUniqueCandidate(candidates, seen, folder .. "/" .. safeLower .. ext)
+							if tryLower then
+								addUniqueCandidate(candidates, seen, folder .. "/" .. safeLower .. ext)
+							end
 						end
 					end
 					addUniqueCandidate(candidates, seen, safeName .. ext)
-					addUniqueCandidate(candidates, seen, safeLower .. ext)
+					if tryLower then
+						addUniqueCandidate(candidates, seen, safeLower .. ext)
+					end
 				end
 			end
 		end
@@ -3530,6 +3702,23 @@ __modules["Core/Icons"] = function()
 		return string.format("%s_%08x%s", safeStem, hash, extOverride or ".png")
 	end
 
+	local function enqueuePending(iconSource: string, onResolved: (assetId: string) -> (), ownerInstance: Instance?)
+		if ownerInstance ~= nil then
+			for _, existing in Icons._pending do
+				if existing.owner == ownerInstance then
+					existing.iconSource = iconSource
+					existing.onResolved = onResolved
+					return
+				end
+			end
+		end
+		table.insert(Icons._pending, {
+			iconSource = iconSource,
+			onResolved = onResolved,
+			owner = ownerInstance,
+		})
+	end
+
 	local function retryPending()
 		if #Icons._pending == 0 then
 			return
@@ -3537,13 +3726,16 @@ __modules["Core/Icons"] = function()
 		local snapshot = table.clone(Icons._pending)
 		table.clear(Icons._pending)
 		for _, entry in snapshot do
-			Icons.resolveAsync(entry.iconSource, entry.onResolved)
+			if entry.owner == nil or entry.owner.Parent ~= nil then
+				Icons.resolveAsync(entry.iconSource, entry.onResolved, entry.owner)
+			end
 		end
 	end
 
 	function Icons.clearPending()
 		table.clear(Icons._pending)
 		table.clear(Icons.inFlight)
+		table.clear(Icons._verifiedLocalFiles)
 	end
 
 	function Icons.register(name: string, source: string)
@@ -3561,10 +3753,11 @@ __modules["Core/Icons"] = function()
 	end
 
 	function Icons.setFolder(folderPath: string)
-		local normalized = string.gsub(normalizePath(folderPath), "/+$", "")
+		local normalized = Services.normalizeRelativePath(folderPath)
 		if normalized ~= Icons.Folder then
 			Icons.Folder = normalized
 			table.clear(Icons.resolvedCache)
+			table.clear(Icons._verifiedLocalFiles)
 			retryPending()
 		end
 	end
@@ -3637,6 +3830,7 @@ __modules["Core/Icons"] = function()
 		if detectImageExtension(imageBytes) ~= nil and Services.FileSystem.ensureFolderTree(targetFolder) then
 			local okWrite = Services.FileSystem.safeWriteFile(embeddedPath, imageBytes)
 			if okWrite then
+				Icons._verifiedLocalFiles[embeddedPath] = true
 				local assetId = Services.getCustomAsset(embeddedPath)
 				if assetId ~= "" then
 					Icons.resolvedCache[iconSource] = assetId
@@ -3648,7 +3842,7 @@ __modules["Core/Icons"] = function()
 		return nil
 	end
 
-	function Icons.resolveAsync(iconSource: string?, onResolved: (assetId: string) -> ())
+	function Icons.resolveAsync(iconSource: string?, onResolved: (assetId: string) -> (), ownerInstance: Instance?)
 		if type(iconSource) ~= "string" or iconSource == "" then
 			return
 		end
@@ -3669,7 +3863,7 @@ __modules["Core/Icons"] = function()
 			Icons.resolveAsync(customOverride, function(assetId: string)
 				Icons.resolvedCache[iconSource] = assetId
 				onResolved(assetId)
-			end)
+			end, ownerInstance)
 			return
 		end
 
@@ -3744,10 +3938,7 @@ __modules["Core/Icons"] = function()
 
 		if not targetUrl or not localCachePath then
 			if not isHttpUrl then
-				table.insert(Icons._pending, {
-					iconSource = iconSource,
-					onResolved = onResolved,
-				})
+				enqueuePending(iconSource, onResolved, ownerInstance)
 			end
 			return
 		end
@@ -3791,6 +3982,7 @@ __modules["Core/Icons"] = function()
 			if not okWrite then
 				return
 			end
+			Icons._verifiedLocalFiles[resolvedCachePath] = true
 
 			local assetId = Services.getCustomAsset(resolvedCachePath)
 			if assetId == "" then
@@ -4210,14 +4402,14 @@ __modules["Containers/Hud"] = function()
 		keybindOuter.Visible = shouldShow
 	end
 
-	function Hud.init(hudLayer: Frame)
+	function Hud.reset()
 		Hud._watermarkLabel = nil
 		Hud._watermarkSpecular = nil
 		Hud._watermarkDot = nil
 		Hud._watermarkIcon = nil
 		Hud._watermarkPadding = nil
 		Hud._watermarkDraggable = true
-		Hud._watermarkLowercase = true
+		Hud._watermarkLowercase = Registry.lowercaseText
 		Hud._watermarkRawText = "devoid"
 		Hud._watermarkWidth = nil
 		Hud._watermarkTextAlignment = Enum.TextXAlignment.Left
@@ -4232,7 +4424,7 @@ __modules["Containers/Hud"] = function()
 		Hud._keybindBody = nil
 		Hud._emptyLabel = nil
 		Hud._keybindDraggable = true
-		Hud._keybindLowercase = true
+		Hud._keybindLowercase = Registry.lowercaseText
 		Hud._keybindRawTitle = "keybinds"
 		Hud._keybindShowTopLine = true
 		Hud._keybindShowMode = true
@@ -4252,6 +4444,10 @@ __modules["Containers/Hud"] = function()
 		Hud._widthEpoch += 1
 		table.clear(Hud._textWidthCache)
 		table.clear(Hud._pendingWidthKeys)
+	end
+
+	function Hud.init(hudLayer: Frame)
+		Hud.reset()
 
 		-- Watermark: passive ambient strip (BgSidebar + 11px Mono TextSecondary) distinct from active KeybindList panel.
 		local watermarkOuter, watermarkInner, watermarkOuterStroke = Common.createSurfaceBox(
@@ -4560,7 +4756,7 @@ __modules["Containers/Hud"] = function()
 							Hud._watermarkIcon.Visible = true
 							syncWatermarkPadding()
 						end
-					end)
+					end, Hud._watermarkIcon)
 				end
 			end
 		end
@@ -4949,39 +5145,13 @@ __modules["Containers/Hud"] = function()
 	return Hud
 end
 
-__modules["Components/Widgets"] = function()
-	local Services = __require("Core/Services")
+__modules["Components/Widgets/Shared"] = function()
 	local Registry = __require("Core/Registry")
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
-	local Serializer = __require("Core/Serializer")
-	local Hud = __require("Containers/Hud")
 	local Common = __require("Components/Common")
 
-	local Widgets = {}
-
-	local function destroyPopoverFrame(frame: Frame?)
-		if frame ~= nil then
-			Theme.unbindSubtree(frame)
-			if frame.Parent ~= nil then
-				frame:Destroy()
-			end
-		end
-	end
-
-	local function dismissRegisteredPopover(popover: Frame?, closeFn: (() -> ())?)
-		if popover ~= nil and closeFn ~= nil then
-			Overlay.unregisterPopover(popover)
-			closeFn()
-		end
-	end
-
-	local function cancelActiveKeyPickerListener()
-		if Registry.listeningKeyPicker ~= nil and Registry.listeningKeyPicker.cancel then
-			Registry.listeningKeyPicker.cancel()
-			Registry.listeningKeyPicker = nil
-		end
-	end
+	local Shared = {}
 
 	export type WidgetContext = {
 		library: any,
@@ -4992,46 +5162,63 @@ __modules["Components/Widgets"] = function()
 		nextOrder: () -> number,
 	}
 
-	local SATURATION_TRANSPARENCY = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0),
-		NumberSequenceKeypoint.new(1, 1),
-	})
+	function Shared.destroyPopoverFrame(frame: Frame?)
+		if frame ~= nil then
+			Theme.unbindSubtree(frame)
+			if frame.Parent ~= nil then
+				frame:Destroy()
+			end
+		end
+	end
 
-	local VALUE_TRANSPARENCY = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(1, 0),
-	})
+	function Shared.dismissRegisteredPopover(popover: Frame?, closeFn: (() -> ())?)
+		if popover ~= nil and closeFn ~= nil then
+			Overlay.unregisterPopover(popover)
+			closeFn()
+		end
+	end
 
-	local HUE_COLOR_SEQUENCE = ColorSequence.new({
-		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)),
-		ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
-		ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
-		ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
-		ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
-		ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
-		ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0)),
-	})
+	function Shared.cancelActiveKeyPickerListener()
+		if Registry.listeningKeyPicker ~= nil and Registry.listeningKeyPicker.cancel then
+			Registry.listeningKeyPicker.cancel()
+			Registry.listeningKeyPicker = nil
+		end
+	end
 
-	local ALPHA_TRANSPARENCY = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-
-	local function registerSearchEntry(widgetContext: WidgetContext, labelText: string, rowInstance: GuiObject)
+	function Shared.registerSearchEntry(
+		widgetContext: WidgetContext,
+		labelText: string,
+		rowInstance: GuiObject
+	): Registry.SearchEntry?
 		if not widgetContext.tab then
-			return
+			return nil
 		end
 		local keywords = string.lower(labelText .. " " .. widgetContext.groupboxTitle .. " " .. (widgetContext.tab.Name or ""))
-		table.insert(Registry.searchEntries, {
+		local entry: Registry.SearchEntry = {
 			tab = widgetContext.tab,
 			groupbox = widgetContext.groupbox,
 			rowInstance = rowInstance,
 			keywords = keywords,
 			tokens = Common.tokenizeWords(keywords),
-		})
+		}
+		table.insert(Registry.searchEntries, entry)
+		return entry
 	end
 
-	local function applyOptionalTypography(
+	function Shared.updateSearchEntry(
+		widgetContext: WidgetContext,
+		entry: Registry.SearchEntry?,
+		labelText: string
+	)
+		if entry == nil or not widgetContext.tab then
+			return
+		end
+		local keywords = string.lower(labelText .. " " .. widgetContext.groupboxTitle .. " " .. (widgetContext.tab.Name or ""))
+		entry.keywords = keywords
+		entry.tokens = Common.tokenizeWords(keywords)
+	end
+
+	function Shared.applyOptionalTypography(
 		targets: { GuiObject },
 		textSize: number?,
 		fontRole: string?
@@ -5047,7 +5234,7 @@ __modules["Components/Widgets"] = function()
 		end
 	end
 
-	local function setTargetsTextSize(targets: { GuiObject }, textSize: number?, syncLayout: (() -> ())?): boolean
+	function Shared.setTargetsTextSize(targets: { GuiObject }, textSize: number?, syncLayout: (() -> ())?): boolean
 		local allSucceeded = true
 		for _, target in targets do
 			if not Theme.setInstanceTextSize(target, textSize, syncLayout ~= nil) then
@@ -5060,7 +5247,7 @@ __modules["Components/Widgets"] = function()
 		return allSucceeded
 	end
 
-	local function bindAttachmentRowLayout(row: GuiObject, primaryLabel: TextLabel, attachments: Frame): () -> ()
+	function Shared.bindAttachmentRowLayout(row: GuiObject, primaryLabel: TextLabel, attachments: Frame): () -> ()
 		local lastRowHeight = -1
 		local function syncLayout()
 			local rowHeight = Common.computeLineHeight(primaryLabel.TextSize, 6, 18)
@@ -5076,7 +5263,7 @@ __modules["Components/Widgets"] = function()
 		return syncLayout
 	end
 
-	local function bindTitledBoxLayout(
+	function Shared.bindTitledBoxLayout(
 		row: Frame,
 		titleLabel: TextLabel?,
 		boxOuter: GuiObject,
@@ -5115,8 +5302,48 @@ __modules["Components/Widgets"] = function()
 		return syncLayout
 	end
 
-	local function createKeyPickerAttachment(
-		widgetContext: WidgetContext,
+	return Shared
+end
+
+__modules["Components/Widgets/Pickers"] = function()
+	local Services = __require("Core/Services")
+	local Registry = __require("Core/Registry")
+	local Theme = __require("Core/Theme")
+	local Overlay = __require("Core/Overlay")
+	local Serializer = __require("Core/Serializer")
+	local Hud = __require("Containers/Hud")
+	local Common = __require("Components/Common")
+	local Shared = __require("Components/Widgets/Shared")
+
+	local Pickers = {}
+
+	local SATURATION_TRANSPARENCY = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+
+	local VALUE_TRANSPARENCY = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+
+	local HUE_COLOR_SEQUENCE = ColorSequence.new({
+		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)),
+		ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+		ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
+		ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
+		ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
+		ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+		ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0)),
+	})
+
+	local ALPHA_TRANSPARENCY = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+
+	function Pickers.createKeyPickerAttachment(
+		widgetContext: Shared.WidgetContext,
 		attachmentContainer: Frame,
 		idx: string,
 		config: Types.KeyPickerConfig,
@@ -5168,17 +5395,15 @@ __modules["Components/Widgets"] = function()
 			AutoButtonColor = false,
 			Text = Common.formatKeyName(defaultKey),
 			TextSize = 11,
-			FontFace = Theme.Fonts.Mono,
 			ZIndex = Registry.zLayers.Base + 4,
 			Parent = pickInner,
 		}, {
 			TextColor3 = "TextPrimary",
-		}) :: TextButton
+		}, "Mono") :: TextButton
 		Common.applyTextStroke(pickButton)
-		Theme.registerFont(pickButton, "Mono")
 		local activeTextSize = config.TextSize
 		local activeFontRole = config.FontRole
-		applyOptionalTypography({ pickButton }, activeTextSize, activeFontRole)
+		Shared.applyOptionalTypography({ pickButton }, activeTextSize, activeFontRole)
 
 		local lastPickHeight = -1
 		local function syncKeyPickerHeight()
@@ -5227,7 +5452,7 @@ __modules["Components/Widgets"] = function()
 			end
 		end
 
-		local function setMode(newMode: string)
+		local function applyModeTransition(newMode: string): boolean
 			keyPicker.Mode = newMode
 			if newMode == "Always" then
 				currentActive = true
@@ -5237,6 +5462,11 @@ __modules["Components/Widgets"] = function()
 			if keyPicker.SyncToggleState and syncToggleObject then
 				syncToggleObject:SetValue(currentActive)
 			end
+			return true
+		end
+
+		local function setMode(newMode: string)
+			applyModeTransition(newMode)
 			Hud.updateKeybind(keyPicker)
 			Registry.notifyDependents(keyPicker)
 			if config.Callback then
@@ -5295,10 +5525,11 @@ __modules["Components/Widgets"] = function()
 		end
 
 		function keyPicker:SetValue(data: any)
+			local modeChanged = false
 			if type(data) == "table" then
 				keyPicker.Value = tostring(data[1] or "None")
-				if type(data[2]) == "string" then
-					setMode(data[2])
+				if type(data[2]) == "string" and data[2] ~= keyPicker.Mode then
+					modeChanged = applyModeTransition(data[2])
 				end
 			elseif type(data) == "string" then
 				keyPicker.Value = data
@@ -5310,6 +5541,9 @@ __modules["Components/Widgets"] = function()
 			refreshBadgeText()
 			Hud.updateKeybind(keyPicker)
 			Registry.notifyDependents(keyPicker)
+			if modeChanged and config.Callback then
+				task.spawn(config.Callback, currentActive)
+			end
 			if keyPicker.Changed then
 				task.spawn(keyPicker.Changed, keyPicker.Value)
 			end
@@ -5333,12 +5567,12 @@ __modules["Components/Widgets"] = function()
 		function keyPicker:SetVisible(visible: boolean)
 			local shouldShow = Common.setRowVisible(pickOuter, visible)
 			if not shouldShow then
-				dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
+				Shared.dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
 			end
 		end
 
 		function keyPicker:SetTextSize(size: number?): boolean
-			local ok = setTargetsTextSize({ pickButton }, size, syncKeyPickerHeight)
+			local ok = Shared.setTargetsTextSize({ pickButton }, size, syncKeyPickerHeight)
 			if ok then
 				activeTextSize = size
 			end
@@ -5347,11 +5581,11 @@ __modules["Components/Widgets"] = function()
 
 		local function openModePopover()
 			if activeModeOuter ~= nil then
-				dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
+				Shared.dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
 				return
 			end
 
-			cancelActiveKeyPickerListener()
+			Shared.cancelActiveKeyPickerListener()
 
 			local overlayLayer = Registry.overlayLayer
 			if not overlayLayer then
@@ -5378,7 +5612,7 @@ __modules["Components/Widgets"] = function()
 					activeModeOuter = nil
 					closeActiveModeMenu = nil
 				end
-				destroyPopoverFrame(modeOuter)
+				Shared.destroyPopoverFrame(modeOuter)
 			end
 
 			activeModeOuter = modeOuter
@@ -5394,20 +5628,19 @@ __modules["Components/Widgets"] = function()
 					BackgroundTransparency = if isSelected then 0 else 1,
 					Text = string.lower(modeName),
 					TextSize = 11,
-					FontFace = if isSelected then Theme.Fonts.PrimaryMedium else Theme.Fonts.Primary,
 					TextXAlignment = Enum.TextXAlignment.Left,
 					ZIndex = Registry.zLayers.Popover + 2,
 					Parent = modeInner,
 				}, {
 					BackgroundColor3 = "BgElevated",
 					TextColor3 = if isSelected then "AccentPrimary" else "TextSecondary",
-				}) :: TextButton
+				}, if isSelected then "PrimaryMedium" else "Primary") :: TextButton
 				Common.applyTextStroke(optionButton)
 				Common.addPadding(optionButton, 0, 6, 0, 6)
 
 				optionButton.MouseButton1Click:Connect(function()
 					setMode(modeName)
-					dismissRegisteredPopover(modeOuter, closePopover)
+					Shared.dismissRegisteredPopover(modeOuter, closePopover)
 				end)
 			end
 
@@ -5417,7 +5650,7 @@ __modules["Components/Widgets"] = function()
 
 		pickButton.MouseButton1Click:Connect(function()
 			Overlay.closeActivePopover()
-			cancelActiveKeyPickerListener()
+			Shared.cancelActiveKeyPickerListener()
 			isListening = true
 			refreshBadgeText()
 
@@ -5491,8 +5724,8 @@ __modules["Components/Widgets"] = function()
 		return nil
 	end
 
-	local function createColorPickerAttachment(
-		widgetContext: WidgetContext,
+	function Pickers.createColorPickerAttachment(
+		widgetContext: Shared.WidgetContext,
 		attachmentContainer: Frame,
 		idx: string,
 		config: Types.ColorPickerConfig
@@ -5554,13 +5787,9 @@ __modules["Components/Widgets"] = function()
 		Common.bindHoverHighlight(swatchButton, swatchStroke, "AccentPrimary")
 		Overlay.bindTooltip(swatchButton, config.Tooltip)
 
-		local function applySwatchColor(color: Color3)
+		local function applySwatchVisuals(color: Color3, alpha: number)
 			swatchInner.BackgroundColor3 = color
 			swatchInnerStroke.Color = Theme.getDarkerColor(color)
-		end
-
-		local function applySwatchVisuals(color: Color3, alpha: number)
-			applySwatchColor(color)
 			swatchInner.BackgroundTransparency = alpha * 0.5
 		end
 
@@ -5626,7 +5855,7 @@ __modules["Components/Widgets"] = function()
 			local shouldShow = visible == true
 			swatchOuter.Visible = shouldShow
 			if not shouldShow then
-				dismissRegisteredPopover(activeColorPopover, closeActiveColorPopover)
+				Shared.dismissRegisteredPopover(activeColorPopover, closeActiveColorPopover)
 			end
 		end
 
@@ -5639,10 +5868,10 @@ __modules["Components/Widgets"] = function()
 		end
 
 		local function beginColorPopover(kind: "picker" | "menu"): boolean
-			cancelActiveKeyPickerListener()
+			Shared.cancelActiveKeyPickerListener()
 			if activeColorPopover ~= nil then
 				local isSameKind = activeColorPopoverKind == kind
-				dismissRegisteredPopover(activeColorPopover, closeActiveColorPopover)
+				Shared.dismissRegisteredPopover(activeColorPopover, closeActiveColorPopover)
 				if isSameKind then
 					return false
 				end
@@ -5665,7 +5894,7 @@ __modules["Components/Widgets"] = function()
 				if onClose ~= nil then
 					onClose()
 				end
-				destroyPopoverFrame(outer)
+				Shared.destroyPopoverFrame(outer)
 			end
 
 			activeColorPopover = outer
@@ -5724,7 +5953,7 @@ __modules["Components/Widgets"] = function()
 					Theme.register(actionButton, { TextColor3 = "TextPrimary" })
 				end)
 				actionButton.MouseButton1Click:Connect(function()
-					dismissRegisteredPopover(menuOuter, closeMenu)
+					Shared.dismissRegisteredPopover(menuOuter, closeMenu)
 					onClick()
 				end)
 			end
@@ -5788,7 +6017,7 @@ __modules["Components/Widgets"] = function()
 
 			registerColorPopover(pickerOuter, "picker", Enum.UserInputType.MouseButton1, function()
 				activePickerTitle = nil
-				Registry.activeDrag = nil
+				Registry.endDrag(pickerOuter)
 			end)
 
 			if hasTitle then
@@ -5798,16 +6027,14 @@ __modules["Components/Widgets"] = function()
 					BackgroundTransparency = 1,
 					Text = Common.formatText(config.Title :: string),
 					TextSize = 12,
-					FontFace = Theme.Fonts.PrimaryMedium,
-					TextXAlignment = Enum.TextXAlignment.Left,
 					ZIndex = Registry.zLayers.Popover + 2,
 					Parent = pickerInner,
 				}, {
 					TextColor3 = "TextPrimary",
-				}) :: TextLabel
+				}, "PrimaryMedium") :: TextLabel
 				Common.applyTextStroke(pickerTitle)
 				activePickerTitle = pickerTitle
-				applyOptionalTypography({ pickerTitle }, activeTextSize, activeFontRole)
+				Shared.applyOptionalTypography({ pickerTitle }, activeTextSize, activeFontRole)
 			end
 
 			local svOuter, svInner = Common.createLinoriaBox(
@@ -5961,14 +6188,12 @@ __modules["Components/Widgets"] = function()
 				ClearTextOnFocus = false,
 				Text = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value)),
 				TextSize = 11,
-				FontFace = Theme.Fonts.Mono,
 				ZIndex = Registry.zLayers.Popover + 4,
 				Parent = hexInner,
 			}, {
 				TextColor3 = "TextPrimary",
-			}) :: TextBox
+			}, "Mono") :: TextBox
 			Common.applyTextStroke(hexInput)
-			Theme.registerFont(hexInput, "Mono")
 			Common.bindHoverHighlight(hexInput, hexStroke, "AccentPrimary")
 
 			local _, rgbInner, rgbStroke = Common.createLinoriaBox(
@@ -5987,14 +6212,12 @@ __modules["Components/Widgets"] = function()
 				ClearTextOnFocus = false,
 				Text = formatRgbString(colorPicker.Value),
 				TextSize = 11,
-				FontFace = Theme.Fonts.Mono,
 				ZIndex = Registry.zLayers.Popover + 4,
 				Parent = rgbInner,
 			}, {
 				TextColor3 = "TextPrimary",
-			}) :: TextBox
+			}, "Mono") :: TextBox
 			Common.applyTextStroke(rgbInput)
-			Theme.registerFont(rgbInput, "Mono")
 			Common.bindHoverHighlight(rgbInput, rgbStroke, "AccentPrimary")
 
 			local function syncColorTextAndAlphaRail()
@@ -6052,21 +6275,21 @@ __modules["Components/Widgets"] = function()
 			svSurface.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 then
 					updateSvFromMouse(input.Position.X, input.Position.Y)
-					Registry.activeDrag = updateSvFromMouse
+					Registry.beginDrag(pickerOuter, updateSvFromMouse)
 				end
 			end)
 
 			hueRail.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 then
 					updateHueFromMouse(input.Position.X, input.Position.Y)
-					Registry.activeDrag = updateHueFromMouse
+					Registry.beginDrag(pickerOuter, updateHueFromMouse)
 				end
 			end)
 
 			alphaRail.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 then
 					updateAlphaFromMouse(input.Position.X, input.Position.Y)
-					Registry.activeDrag = updateAlphaFromMouse
+					Registry.beginDrag(pickerOuter, updateAlphaFromMouse)
 				end
 			end)
 
@@ -6097,7 +6320,32 @@ __modules["Components/Widgets"] = function()
 		return colorPicker
 	end
 
-	function Widgets.addDivider(widgetContext: WidgetContext)
+	return Pickers
+end
+
+__modules["Components/Widgets/Controls"] = function()
+	local Registry = __require("Core/Registry")
+	local Theme = __require("Core/Theme")
+	local Overlay = __require("Core/Overlay")
+	local Serializer = __require("Core/Serializer")
+	local Common = __require("Components/Common")
+	local Shared = __require("Components/Widgets/Shared")
+	local Pickers = __require("Components/Widgets/Pickers")
+
+	local Controls = {}
+
+	local RISKY_RED = Color3.fromRGB(255, 65, 65)
+
+	local BUTTON_STYLE_SPECS: { [string]: { bg: string, text: string, hoverBorder: string, isFixedRed: boolean? } } = {
+		Primary = { bg = "AccentPrimary", text = "TextOnAccent", hoverBorder = "AccentPrimary" },
+		Secondary = { bg = "BgElevated", text = "TextPrimary", hoverBorder = "AccentPrimary" },
+		Accent = { bg = "BgElevated", text = "AccentPrimary", hoverBorder = "AccentPrimary" },
+		Success = { bg = "BgElevated", text = "AccentPrimary", hoverBorder = "AccentPrimary" },
+		Warning = { bg = "BgElevated", text = "StatusWarning", hoverBorder = "StatusWarning" },
+		Danger = { bg = "BgElevated", text = "StatusDanger", hoverBorder = "StatusDanger", isFixedRed = true },
+	}
+
+	function Controls.addDivider(widgetContext: Shared.WidgetContext)
 		Theme.create("Frame", {
 			Name = "Divider",
 			LayoutOrder = widgetContext.nextOrder(),
@@ -6110,7 +6358,18 @@ __modules["Components/Widgets"] = function()
 		})
 	end
 
-	function Widgets.addLabel(widgetContext: WidgetContext, textOrConfig: string | Types.LabelConfig)
+	function Controls.addBlank(widgetContext: Shared.WidgetContext, size: number?)
+		Theme.create("Frame", {
+			Name = "Blank",
+			LayoutOrder = widgetContext.nextOrder(),
+			Size = UDim2.new(1, 0, 0, math.max(0, size or 6)),
+			BackgroundTransparency = 1,
+			ZIndex = Registry.zLayers.Base + 1,
+			Parent = widgetContext.container,
+		})
+	end
+
+	function Controls.addLabel(widgetContext: Shared.WidgetContext, textOrConfig: string | Types.LabelConfig)
 		local rawText = if type(textOrConfig) == "string" then textOrConfig else textOrConfig.Text
 		local labelText = Common.formatText(rawText)
 		local wraps = if type(textOrConfig) == "table" and textOrConfig.DoesWrap == true then true else false
@@ -6144,7 +6403,7 @@ __modules["Components/Widgets"] = function()
 			TextColor3 = "TextSecondary",
 		}) :: TextLabel
 		Common.applyTextStroke(textLabel)
-		applyOptionalTypography({ textLabel }, customTextSize, customFontRole)
+		Shared.applyOptionalTypography({ textLabel }, customTextSize, customFontRole)
 
 		local attachments = Theme.create("Frame", {
 			AnchorPoint = Vector2.new(1, 0.5),
@@ -6164,35 +6423,36 @@ __modules["Components/Widgets"] = function()
 			Parent = attachments,
 		})
 
-		local syncLabelLayout = bindAttachmentRowLayout(row, textLabel, attachments)
+		local syncLabelLayout = Shared.bindAttachmentRowLayout(row, textLabel, attachments)
 
 		Overlay.bindTooltip(row, tooltipText)
-		registerSearchEntry(widgetContext, rawText, row)
+		local searchEntry = Shared.registerSearchEntry(widgetContext, rawText, row)
 
 		local labelObject: any = {
 			Container = row,
 		}
 		function labelObject:SetText(newText: string)
 			textLabel.Text = Common.formatText(newText)
+			Shared.updateSearchEntry(widgetContext, searchEntry, newText)
 		end
 		function labelObject:SetTextSize(size: number?): boolean
-			return setTargetsTextSize({ textLabel }, size, syncLabelLayout)
+			return Shared.setTargetsTextSize({ textLabel }, size, syncLabelLayout)
 		end
 		function labelObject:SetVisible(visible: boolean)
 			Common.setRowVisible(row, visible)
 		end
 		function labelObject:AddColorPicker(idx: string, pickerConfig: Types.ColorPickerConfig)
 			Theme.register(textLabel, { TextColor3 = "TextPrimary" })
-			return createColorPickerAttachment(widgetContext, attachments, idx, pickerConfig)
+			return Pickers.createColorPickerAttachment(widgetContext, attachments, idx, pickerConfig)
 		end
 		function labelObject:AddKeyPicker(idx: string, keyConfig: Types.KeyPickerConfig)
 			Theme.register(textLabel, { TextColor3 = "TextPrimary" })
-			return createKeyPickerAttachment(widgetContext, attachments, idx, keyConfig, nil)
+			return Pickers.createKeyPickerAttachment(widgetContext, attachments, idx, keyConfig, nil)
 		end
 		return labelObject
 	end
 
-	function Widgets.addToggle(widgetContext: WidgetContext, idx: string, config: Types.ToggleConfig)
+	function Controls.addToggle(widgetContext: Shared.WidgetContext, idx: string, config: Types.ToggleConfig)
 		local currentValue = config.Default == true
 
 		local toggleObject: any = {
@@ -6245,7 +6505,7 @@ __modules["Components/Widgets"] = function()
 			TextColor3 = if config.Risky then "StatusDanger" else "TextPrimary",
 		}) :: TextLabel
 		Common.applyTextStroke(label)
-		applyOptionalTypography({ label }, config.TextSize, config.FontRole)
+		Shared.applyOptionalTypography({ label }, config.TextSize, config.FontRole)
 
 		local attachments = Theme.create("Frame", {
 			AnchorPoint = Vector2.new(1, 0.5),
@@ -6265,7 +6525,8 @@ __modules["Components/Widgets"] = function()
 			Parent = attachments,
 		})
 
-		local syncToggleLayout = bindAttachmentRowLayout(row, label, attachments)
+		local syncToggleLayout = Shared.bindAttachmentRowLayout(row, label, attachments)
+		local searchEntry = Shared.registerSearchEntry(widgetContext, config.Text, row)
 
 		local function renderState(animate: boolean)
 			local active = toggleObject.Value
@@ -6302,6 +6563,7 @@ __modules["Components/Widgets"] = function()
 		function toggleObject:SetText(newText: string)
 			toggleObject.Text = newText
 			label.Text = Common.formatText(newText)
+			Shared.updateSearchEntry(widgetContext, searchEntry, newText)
 		end
 
 		function toggleObject:OnChanged(callback: (value: boolean) -> ())
@@ -6313,15 +6575,15 @@ __modules["Components/Widgets"] = function()
 		end
 
 		function toggleObject:SetTextSize(size: number?): boolean
-			return setTargetsTextSize({ label }, size, syncToggleLayout)
+			return Shared.setTargetsTextSize({ label }, size, syncToggleLayout)
 		end
 
 		function toggleObject:AddKeyPicker(keyIdx: string, keyConfig: Types.KeyPickerConfig)
-			return createKeyPickerAttachment(widgetContext, attachments, keyIdx, keyConfig, toggleObject)
+			return Pickers.createKeyPickerAttachment(widgetContext, attachments, keyIdx, keyConfig, toggleObject)
 		end
 
 		function toggleObject:AddColorPicker(colorIdx: string, colorConfig: Types.ColorPickerConfig)
-			return createColorPickerAttachment(widgetContext, attachments, colorIdx, colorConfig)
+			return Pickers.createColorPickerAttachment(widgetContext, attachments, colorIdx, colorConfig)
 		end
 
 		Common.bindHoverHighlight(row, toggleStroke, "AccentPrimary")
@@ -6331,28 +6593,17 @@ __modules["Components/Widgets"] = function()
 		end)
 
 		renderState(false)
-		registerSearchEntry(widgetContext, config.Text, row)
 		widgetContext.library.Toggles[idx] = toggleObject
 		return toggleObject
 	end
-
-	local RISKY_RED = Color3.fromRGB(255, 65, 65)
-
-	local BUTTON_STYLE_SPECS: { [string]: { bg: string, text: string, hoverBorder: string, isFixedRed: boolean? } } = {
-		Primary = { bg = "AccentPrimary", text = "TextOnAccent", hoverBorder = "AccentPrimary" },
-		Secondary = { bg = "BgElevated", text = "TextPrimary", hoverBorder = "AccentPrimary" },
-		Accent = { bg = "BgElevated", text = "AccentPrimary", hoverBorder = "AccentPrimary" },
-		Success = { bg = "BgElevated", text = "AccentPrimary", hoverBorder = "AccentPrimary" },
-		Warning = { bg = "BgElevated", text = "StatusWarning", hoverBorder = "StatusWarning" },
-		Danger = { bg = "BgElevated", text = "StatusDanger", hoverBorder = "StatusDanger", isFixedRed = true },
-	}
 
 	local function createButtonHalf(
 		parent: GuiObject,
 		config: Types.ButtonConfig,
 		size: UDim2,
 		position: UDim2,
-		anchorPoint: Vector2?
+		anchorPoint: Vector2?,
+		onTextChanged: ((newText: string) -> ())?
 	)
 		local style = if config.Style ~= nil
 			then config.Style
@@ -6410,20 +6661,18 @@ __modules["Components/Widgets"] = function()
 			AutoButtonColor = false,
 			Text = displayButtonText,
 			TextSize = 12,
-			FontFace = if isPrimary then Theme.Fonts.PrimaryBold else Theme.Fonts.PrimaryMedium,
 			ZIndex = Registry.zLayers.Base + 4,
 			Parent = buttonInner,
 		}, if useFixedTextColor then nil else {
 			TextColor3 = textToken,
-		}) :: TextButton
+		}, if isPrimary then "PrimaryBold" else "PrimaryMedium") :: TextButton
 		if useFixedTextColor then
 			button.TextColor3 = fixedTextColor
 		end
 		if not isPrimary then
 			Common.applyTextStroke(button)
 		end
-		Theme.registerFont(button, if isPrimary then "PrimaryBold" else "PrimaryMedium")
-		applyOptionalTypography({ button }, config.TextSize, config.FontRole)
+		Shared.applyOptionalTypography({ button }, config.TextSize, config.FontRole)
 
 		local function restoreButtonTextColor()
 			if useFixedTextColor then
@@ -6519,9 +6768,12 @@ __modules["Components/Widgets"] = function()
 				if not waitingConfirm then
 					button.Text = displayButtonText
 				end
+				if onTextChanged ~= nil then
+					onTextChanged(newText)
+				end
 			end,
 			SetTextSize = function(size: number?, syncRowLayout: (() -> ())?): boolean
-				return setTargetsTextSize({ button }, size, syncRowLayout)
+				return Shared.setTargetsTextSize({ button }, size, syncRowLayout)
 			end,
 			AddTooltip = function(tooltipText: string)
 				Overlay.bindTooltip(button, tooltipText)
@@ -6529,7 +6781,7 @@ __modules["Components/Widgets"] = function()
 		}
 	end
 
-	function Widgets.addButton(widgetContext: WidgetContext, config: Types.ButtonConfig)
+	function Controls.addButton(widgetContext: Shared.WidgetContext, config: Types.ButtonConfig)
 		local rowFrame = Theme.create("Frame", {
 			Name = "ButtonRow_" .. string.lower(config.Text),
 			LayoutOrder = widgetContext.nextOrder(),
@@ -6539,21 +6791,25 @@ __modules["Components/Widgets"] = function()
 			Parent = widgetContext.container,
 		}) :: Frame
 
+		local primarySearchEntry = Shared.registerSearchEntry(widgetContext, config.Text, rowFrame)
 		local primaryOuter, primaryHalf = createButtonHalf(
 			rowFrame,
 			config,
 			UDim2.fromScale(1, 1),
 			UDim2.fromOffset(0, 0),
-			nil
+			nil,
+			function(newText: string)
+				Shared.updateSearchEntry(widgetContext, primarySearchEntry, newText)
+			end
 		)
 
 		local buttonRefs: { TextButton } = { primaryHalf.Instance }
 		local lastButtonRowHeight = -1
 		local function syncButtonRowHeight()
 			local maxTextSize = 12
-			for _, btn in buttonRefs do
-				if btn.TextSize > maxTextSize then
-					maxTextSize = btn.TextSize
+			for _, buttonRef in buttonRefs do
+				if buttonRef.TextSize > maxTextSize then
+					maxTextSize = buttonRef.TextSize
 				end
 			end
 			local nextHeight = Common.computeLineHeight(maxTextSize, 8, 20)
@@ -6597,16 +6853,19 @@ __modules["Components/Widgets"] = function()
 			end
 
 			primaryOuter.Size = UDim2.new(0.5, -2, 1, 0)
+			local subSearchEntry = Shared.registerSearchEntry(widgetContext, subConfig.Text, rowFrame)
 			local _, subHalf = createButtonHalf(
 				rowFrame,
 				subConfig,
 				UDim2.new(0.5, -2, 1, 0),
 				UDim2.fromScale(1, 0),
-				Vector2.new(1, 0)
+				Vector2.new(1, 0),
+				function(newText: string)
+					Shared.updateSearchEntry(widgetContext, subSearchEntry, newText)
+				end
 			)
 			table.insert(buttonRefs, subHalf.Instance)
 			syncButtonRowHeight()
-			registerSearchEntry(widgetContext, subConfig.Text, rowFrame)
 
 			local subButtonObject: any = {
 				Instance = subHalf.Instance,
@@ -6625,11 +6884,10 @@ __modules["Components/Widgets"] = function()
 			return subButtonObject
 		end
 
-		registerSearchEntry(widgetContext, config.Text, rowFrame)
 		return buttonObject
 	end
 
-	function Widgets.addSlider(widgetContext: WidgetContext, idx: string, config: Types.SliderConfig)
+	function Controls.addSlider(widgetContext: Shared.WidgetContext, idx: string, config: Types.SliderConfig)
 		local rounding = config.Rounding or 0
 		local prefix = Common.formatText(config.Prefix or "")
 		local suffix = Common.formatText(config.Suffix or "")
@@ -6705,11 +6963,8 @@ __modules["Components/Widgets"] = function()
 			Parent = sliderInner,
 		}, {
 			TextColor3 = "TextPrimary",
-		}) :: TextLabel
+		}, if isCompact then "Mono" else nil) :: TextLabel
 		Common.applyTextStroke(displayLabel)
-		if isCompact then
-			Theme.registerFont(displayLabel, "Mono")
-		end
 
 		local hitButton = Theme.create("TextButton", {
 			Size = UDim2.fromScale(1, 1),
@@ -6726,21 +6981,19 @@ __modules["Components/Widgets"] = function()
 			ClearTextOnFocus = false,
 			Text = tostring(initialValue),
 			TextSize = 11,
-			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			ZIndex = Registry.zLayers.Base + 6,
 			Parent = sliderInner,
 		}, {
 			BackgroundColor3 = "BgCanvas",
 			TextColor3 = "TextPrimary",
-		}) :: TextBox
+		}, "Mono") :: TextBox
 		Common.applyTextStroke(editBox)
-		Theme.registerFont(editBox, "Mono")
 
 		local sliderTextTargets: { GuiObject } = if sliderTitle
 			then { sliderTitle, displayLabel, editBox }
 			else { displayLabel, editBox }
-		applyOptionalTypography(sliderTextTargets, config.TextSize, config.FontRole)
+		Shared.applyOptionalTypography(sliderTextTargets, config.TextSize, config.FontRole)
 
 		local lastSliderRowHeight = -1
 		local lastSliderBarHeight = -1
@@ -6783,6 +7036,8 @@ __modules["Components/Widgets"] = function()
 		end
 		syncSliderLayout()
 		Theme.registerTextLayoutCallback(row, syncSliderLayout)
+
+		local searchEntry = Shared.registerSearchEntry(widgetContext, config.Text, row)
 
 		local sliderObject: any = {
 			Type = "Slider",
@@ -6868,6 +7123,7 @@ __modules["Components/Widgets"] = function()
 				sliderTitle.Text = labelText
 			end
 			renderSlider()
+			Shared.updateSearchEntry(widgetContext, searchEntry, newText)
 		end
 
 		function sliderObject:OnChanged(callback: (value: number) -> ())
@@ -6879,7 +7135,7 @@ __modules["Components/Widgets"] = function()
 		end
 
 		function sliderObject:SetTextSize(size: number?): boolean
-			return setTargetsTextSize(sliderTextTargets, size, syncSliderLayout)
+			return Shared.setTargetsTextSize(sliderTextTargets, size, syncSliderLayout)
 		end
 
 		local function updateFromPointer(pointerX: number, _pointerY: number)
@@ -6900,7 +7156,7 @@ __modules["Components/Widgets"] = function()
 				isDragging = true
 				Common.tweenBorderToken(sliderStroke, "Color", "AccentPrimary")
 				Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentHover" }, 0.08)
-				Registry.onDragEnd = function()
+				Registry.beginDrag(sliderOuter, updateFromPointer, function()
 					isDragging = false
 					if sliderStroke.Parent ~= nil and not isEditing then
 						Common.tweenBorderToken(sliderStroke, "Color", "BorderOuter")
@@ -6908,9 +7164,8 @@ __modules["Components/Widgets"] = function()
 					if fill.Parent ~= nil then
 						Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentPrimary" }, 0.12)
 					end
-				end
+				end)
 				updateFromPointer(input.Position.X, input.Position.Y)
-				Registry.activeDrag = updateFromPointer
 			end
 		end)
 
@@ -6935,10 +7190,202 @@ __modules["Components/Widgets"] = function()
 		end)
 
 		renderSlider()
-		registerSearchEntry(widgetContext, config.Text, row)
 		widgetContext.library.Options[idx] = sliderObject
 		return sliderObject
 	end
+
+	function Controls.addInput(widgetContext: Shared.WidgetContext, idx: string, config: Types.InputConfig)
+		local currentText = config.Default or ""
+
+		local inputObject: any = {
+			Type = "Input",
+			Idx = idx,
+			Value = currentText,
+			Default = currentText,
+			Ignore = config.Ignore,
+			Changed = nil,
+			Container = nil :: Frame?,
+		}
+
+		local hasLabel = config.Text ~= nil and config.Text ~= ""
+		local row = Theme.create("Frame", {
+			Name = "Input_" .. idx,
+			LayoutOrder = widgetContext.nextOrder(),
+			Size = UDim2.new(1, 0, 0, if hasLabel then 38 else 20),
+			BackgroundTransparency = 1,
+			ZIndex = Registry.zLayers.Base + 1,
+			Parent = widgetContext.container,
+		}) :: Frame
+		inputObject.Container = row
+
+		local inputTitle: TextLabel? = nil
+		if hasLabel then
+			inputTitle = Theme.create("TextLabel", {
+				Position = UDim2.fromOffset(0, 0),
+				Size = UDim2.new(1, 0, 0, 15),
+				BackgroundTransparency = 1,
+				Text = Common.formatText(config.Text :: string),
+				TextSize = 12,
+				FontFace = Theme.Fonts.Primary,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				ZIndex = Registry.zLayers.Base + 2,
+				Parent = row,
+			}, {
+				TextColor3 = "TextPrimary",
+			}) :: TextLabel
+			Common.applyTextStroke(inputTitle :: TextLabel)
+		end
+
+		local inputOuter, inputInner, inputStroke = Common.createLinoriaBox(
+			row,
+			UDim2.new(1, 0, 0, 20),
+			UDim2.fromOffset(0, if hasLabel then 18 else 0),
+			"BgElevated",
+			Registry.zLayers.Base + 2,
+			true,
+			true
+		)
+
+		local box = Theme.create("TextBox", {
+			Position = UDim2.fromOffset(6, 0),
+			Size = UDim2.new(1, -12, 1, 0),
+			BackgroundTransparency = 1,
+			ClearTextOnFocus = config.ClearOnFocus == true,
+			PlaceholderText = Common.formatText(config.Placeholder or "enter text..."),
+			Text = currentText,
+			TextSize = 12,
+			FontFace = Theme.Fonts.Primary,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = Registry.zLayers.Base + 4,
+			Parent = inputInner,
+		}, {
+			TextColor3 = "TextPrimary",
+			PlaceholderColor3 = "TextMuted",
+		}) :: TextBox
+		Common.applyTextStroke(box)
+
+		local inputTextTargets: { GuiObject } = if inputTitle
+			then { inputTitle, box }
+			else { box }
+		Shared.applyOptionalTypography(inputTextTargets, config.TextSize, config.FontRole)
+
+		local syncInputLayout = Shared.bindTitledBoxLayout(row, inputTitle, inputOuter, function()
+			return box.TextSize
+		end)
+		local searchEntry = Shared.registerSearchEntry(widgetContext, config.Text or idx, row)
+
+		local isFocused = false
+		local rejectedNumeric = false
+		function inputObject:SetValue(newText: string)
+			local nextText = tostring(newText or "")
+			if config.Numeric and nextText ~= "" and tonumber(nextText) == nil then
+				rejectedNumeric = true
+				box.Text = inputObject.Value
+				return
+			end
+			rejectedNumeric = false
+			local changed = inputObject.Value ~= nextText
+			inputObject.Value = nextText
+			if box.Text ~= nextText then
+				box.Text = nextText
+			end
+			if not changed then
+				return
+			end
+			Registry.notifyDependents(inputObject)
+			if config.Callback then
+				task.spawn(config.Callback, nextText)
+			end
+			if inputObject.Changed then
+				task.spawn(inputObject.Changed, nextText)
+			end
+		end
+
+		function inputObject:SetText(newText: string)
+			if inputTitle ~= nil then
+				inputTitle.Text = Common.formatText(newText)
+			end
+			Shared.updateSearchEntry(widgetContext, searchEntry, newText)
+		end
+
+		function inputObject:OnChanged(callback: (value: string) -> ())
+			inputObject.Changed = callback
+		end
+
+		function inputObject:SetVisible(visible: boolean)
+			Common.setRowVisible(row, visible)
+		end
+
+		function inputObject:SetTextSize(size: number?): boolean
+			return Shared.setTargetsTextSize(inputTextTargets, size, syncInputLayout)
+		end
+
+		Overlay.bindTooltip(box, config.Tooltip)
+		box.MouseEnter:Connect(function()
+			Common.tweenBorderToken(inputStroke, "Color", "AccentPrimary")
+		end)
+		box.MouseLeave:Connect(function()
+			if not isFocused then
+				Common.tweenBorderToken(inputStroke, "Color", "BorderOuter")
+			end
+		end)
+		box.Focused:Connect(function()
+			isFocused = true
+			Common.tweenBorderToken(inputStroke, "Color", "AccentPrimary")
+			Overlay.tweenTheme(inputInner, { BackgroundColor3 = "BgCanvas" }, 0.10)
+		end)
+		box.FocusLost:Connect(function()
+			isFocused = false
+			Overlay.tweenTheme(inputInner, { BackgroundColor3 = "BgElevated" }, 0.10)
+			inputObject:SetValue(box.Text)
+			if rejectedNumeric then
+				Common.tweenBorderToken(inputStroke, "Color", "StatusDanger")
+				task.delay(0.25, function()
+					if not isFocused and inputStroke.Parent ~= nil then
+						Common.tweenBorderToken(inputStroke, "Color", "BorderOuter")
+					end
+				end)
+			else
+				Common.tweenBorderToken(inputStroke, "Color", "BorderOuter")
+			end
+		end)
+
+		if not config.Finished then
+			box:GetPropertyChangedSignal("Text"):Connect(function()
+				if box.Text == inputObject.Value then
+					return
+				end
+				if config.Numeric and box.Text ~= "" and tonumber(box.Text) == nil then
+					return
+				end
+				inputObject.Value = box.Text
+				Registry.notifyDependents(inputObject)
+				if config.Callback then
+					task.spawn(config.Callback, box.Text)
+				end
+				if inputObject.Changed then
+					task.spawn(inputObject.Changed, box.Text)
+				end
+			end)
+		end
+
+		widgetContext.library.Options[idx] = inputObject
+		return inputObject
+	end
+
+	return Controls
+end
+
+__modules["Components/Widgets/Dropdown"] = function()
+	local Services = __require("Core/Services")
+	local Registry = __require("Core/Registry")
+	local Theme = __require("Core/Theme")
+	local Overlay = __require("Core/Overlay")
+	local Common = __require("Components/Common")
+	local Shared = __require("Components/Widgets/Shared")
+
+	local Dropdown = {}
 
 	local function normalizeMultiValue(raw: any, values: { string }): { [string]: boolean }
 		local map: { [string]: boolean } = {}
@@ -7061,7 +7508,7 @@ __modules["Components/Widgets"] = function()
 		end))
 	end
 
-	function Widgets.addDropdown(widgetContext: WidgetContext, idx: string, config: Types.DropdownConfig)
+	function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, config: Types.DropdownConfig)
 		local isMulti = config.Multi == true
 		local isCompact = config.Compact == true
 		local maxVisibleItems = config.MaxVisibleItems or 8
@@ -7094,7 +7541,7 @@ __modules["Components/Widgets"] = function()
 			Values = valuesList,
 			Value = initialValue,
 			Multi = isMulti,
-			Default = initialValue,
+			Default = if isMulti then table.clone(initialValue) else initialValue,
 			Ignore = config.Ignore,
 			Changed = nil,
 		}
@@ -7173,32 +7620,29 @@ __modules["Components/Widgets"] = function()
 			Text = "v",
 			TextSize = 11,
 			Rotation = 0,
-			FontFace = Theme.Fonts.Mono,
 			ZIndex = Registry.zLayers.Base + 4,
 			Parent = dropdownInner,
 		}, {
 			TextColor3 = "TextSecondary",
-		}) :: TextLabel
+		}, "Mono") :: TextLabel
 		Common.applyTextStroke(chevron)
-		Theme.registerFont(chevron, "Mono")
 
 		local activeTextSize = config.TextSize
 		local activeFontRole = config.FontRole
 		local dropdownTextTargets: { GuiObject } = if dropTitle
 			then { dropTitle, valueLabel }
 			else { valueLabel }
-		applyOptionalTypography(dropdownTextTargets, activeTextSize, activeFontRole)
+		Shared.applyOptionalTypography(dropdownTextTargets, activeTextSize, activeFontRole)
 
 		local lastSummaryTextSize = valueLabel.TextSize
 		local lastSummaryFont = valueLabel.FontFace
-		local syncDropdownLayout = bindTitledBoxLayout(row, dropTitle, dropdownOuter, function()
+		local syncDropdownLayout = Shared.bindTitledBoxLayout(row, dropTitle, dropdownOuter, function()
 			return math.max(valueLabel.TextSize, chevron.TextSize)
 		end, function()
 			if valueLabel.TextSize ~= lastSummaryTextSize or valueLabel.FontFace ~= lastSummaryFont then
 				lastSummaryTextSize = valueLabel.TextSize
 				lastSummaryFont = valueLabel.FontFace
 				if isMulti and next(dropdownObject.Value) ~= nil then
-					-- Defined below after summary helpers initialize.
 					dropdownObject._refreshSummary()
 				end
 			end
@@ -7294,12 +7738,19 @@ __modules["Components/Widgets"] = function()
 		function dropdownObject:SetValue(newValue: any, silent: boolean?)
 			if isMulti then
 				dropdownObject.Value = normalizeMultiValue(newValue, dropdownObject.Values)
-			elseif newValue == nil then
-				dropdownObject.Value = if config.AllowNull then nil else dropdownObject.Values[1]
-			elseif table.find(dropdownObject.Values, newValue) ~= nil then
-				dropdownObject.Value = newValue
 			else
-				return
+				local nextValue: any
+				if newValue == nil then
+					nextValue = if config.AllowNull then nil else dropdownObject.Values[1]
+				elseif table.find(dropdownObject.Values, newValue) ~= nil then
+					nextValue = newValue
+				else
+					return
+				end
+				if dropdownObject.Value == nextValue then
+					return
+				end
+				dropdownObject.Value = nextValue
 			end
 			refreshSummary()
 			Registry.notifyDependents(dropdownObject)
@@ -7319,7 +7770,7 @@ __modules["Components/Widgets"] = function()
 			local menuToClose = activeListOuter
 			activeListOuter = nil
 			refreshOpenMenu = nil
-			destroyPopoverFrame(menuToClose)
+			Shared.destroyPopoverFrame(menuToClose)
 			Overlay.tween(chevron, 0.12, { Rotation = 0 })
 			Common.tweenBorderToken(dropdownStroke, "Color", "BorderOuter")
 		end
@@ -7396,10 +7847,13 @@ __modules["Components/Widgets"] = function()
 			end
 		end
 
+		local searchEntry = Shared.registerSearchEntry(widgetContext, config.Text or idx, row)
+
 		function dropdownObject:SetText(newText: string)
 			if dropTitle ~= nil then
 				dropTitle.Text = Common.formatText(newText)
 			end
+			Shared.updateSearchEntry(widgetContext, searchEntry, newText)
 		end
 
 		function dropdownObject:OnChanged(callback: (value: any) -> ())
@@ -7409,12 +7863,12 @@ __modules["Components/Widgets"] = function()
 		function dropdownObject:SetVisible(visible: boolean)
 			local shouldShow = Common.setRowVisible(row, visible)
 			if not shouldShow then
-				dismissRegisteredPopover(activeListOuter, closeMenu)
+				Shared.dismissRegisteredPopover(activeListOuter, closeMenu)
 			end
 		end
 
 		function dropdownObject:SetTextSize(size: number?): boolean
-			local ok = setTargetsTextSize(dropdownTextTargets, size, syncDropdownLayout)
+			local ok = Shared.setTargetsTextSize(dropdownTextTargets, size, syncDropdownLayout)
 			if ok then
 				activeTextSize = size
 			end
@@ -7428,7 +7882,7 @@ __modules["Components/Widgets"] = function()
 
 		trigger.MouseButton1Click:Connect(function()
 			if activeListOuter ~= nil then
-				dismissRegisteredPopover(activeListOuter, closeMenu)
+				Shared.dismissRegisteredPopover(activeListOuter, closeMenu)
 				return
 			end
 
@@ -7584,9 +8038,10 @@ __modules["Components/Widgets"] = function()
 					return
 				end
 
+				local preparedQuery = Common.prepareSearchQuery(query)
 				local visibleCount = 0
 				for _, item in itemRows do
-					local matchScore = Common.scoreSearchMatch(query, item.lowerName, item.tokens)
+					local matchScore = Common.scorePreparedSearch(preparedQuery, item.lowerName, item.tokens)
 					local isMatched = matchScore ~= nil
 					if item.button.Visible ~= isMatched then
 						item.button.Visible = isMatched
@@ -7641,7 +8096,7 @@ __modules["Components/Widgets"] = function()
 					}) :: TextButton
 					Common.applyTextStroke(optionButton)
 					Common.addPadding(optionButton, 0, 6, 0, if isMulti then 20 else 8)
-					applyOptionalTypography({ optionButton }, activeTextSize, activeFontRole)
+					Shared.applyOptionalTypography({ optionButton }, activeTextSize, activeFontRole)
 
 					local checkInner: Frame? = nil
 					local checkStroke: UIStroke? = nil
@@ -7688,7 +8143,7 @@ __modules["Components/Widgets"] = function()
 							else
 								dropdownObject:SetValue(itemName)
 							end
-							dismissRegisteredPopover(listOuter, closeMenu)
+							Shared.dismissRegisteredPopover(listOuter, closeMenu)
 						end
 					end)
 
@@ -7742,197 +8197,21 @@ __modules["Components/Widgets"] = function()
 			table.insert(Registry.teamDropdowns, dropdownObject)
 			ensureTeamWatcher()
 		end
-		registerSearchEntry(widgetContext, config.Text or idx, row)
 		widgetContext.library.Options[idx] = dropdownObject
 		return dropdownObject
 	end
 
-	function Widgets.addInput(widgetContext: WidgetContext, idx: string, config: Types.InputConfig)
-		local currentText = config.Default or ""
+	return Dropdown
+end
 
-		local inputObject: any = {
-			Type = "Input",
-			Idx = idx,
-			Value = currentText,
-			Default = currentText,
-			Ignore = config.Ignore,
-			Changed = nil,
-			Container = nil :: Frame?,
-		}
+__modules["Components/Widgets/DependencyBox"] = function()
+	local Registry = __require("Core/Registry")
+	local Theme = __require("Core/Theme")
+	local Overlay = __require("Core/Overlay")
+	local Common = __require("Components/Common")
+	local Shared = __require("Components/Widgets/Shared")
 
-		local hasLabel = config.Text ~= nil and config.Text ~= ""
-		local row = Theme.create("Frame", {
-			Name = "Input_" .. idx,
-			LayoutOrder = widgetContext.nextOrder(),
-			Size = UDim2.new(1, 0, 0, if hasLabel then 38 else 20),
-			BackgroundTransparency = 1,
-			ZIndex = Registry.zLayers.Base + 1,
-			Parent = widgetContext.container,
-		}) :: Frame
-		inputObject.Container = row
-
-		local inputTitle: TextLabel? = nil
-		if hasLabel then
-			inputTitle = Theme.create("TextLabel", {
-				Position = UDim2.fromOffset(0, 0),
-				Size = UDim2.new(1, 0, 0, 15),
-				BackgroundTransparency = 1,
-				Text = Common.formatText(config.Text :: string),
-				TextSize = 12,
-				FontFace = Theme.Fonts.Primary,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
-				ZIndex = Registry.zLayers.Base + 2,
-				Parent = row,
-			}, {
-				TextColor3 = "TextPrimary",
-			}) :: TextLabel
-			Common.applyTextStroke(inputTitle :: TextLabel)
-		end
-
-		local inputOuter, inputInner, inputStroke = Common.createLinoriaBox(
-			row,
-			UDim2.new(1, 0, 0, 20),
-			UDim2.fromOffset(0, if hasLabel then 18 else 0),
-			"BgElevated",
-			Registry.zLayers.Base + 2,
-			true,
-			true
-		)
-
-		local box = Theme.create("TextBox", {
-			Position = UDim2.fromOffset(6, 0),
-			Size = UDim2.new(1, -12, 1, 0),
-			BackgroundTransparency = 1,
-			ClearTextOnFocus = config.ClearOnFocus == true,
-			PlaceholderText = Common.formatText(config.Placeholder or "enter text..."),
-			Text = currentText,
-			TextSize = 12,
-			FontFace = Theme.Fonts.Primary,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = Registry.zLayers.Base + 4,
-			Parent = inputInner,
-		}, {
-			TextColor3 = "TextPrimary",
-			PlaceholderColor3 = "TextMuted",
-		}) :: TextBox
-		Common.applyTextStroke(box)
-
-		local inputTextTargets: { GuiObject } = if inputTitle
-			then { inputTitle, box }
-			else { box }
-		applyOptionalTypography(inputTextTargets, config.TextSize, config.FontRole)
-
-		local syncInputLayout = bindTitledBoxLayout(row, inputTitle, inputOuter, function()
-			return box.TextSize
-		end)
-
-		local isFocused = false
-		local rejectedNumeric = false
-		function inputObject:SetValue(newText: string)
-			local nextText = tostring(newText or "")
-			if config.Numeric and nextText ~= "" and tonumber(nextText) == nil then
-				rejectedNumeric = true
-				box.Text = inputObject.Value
-				return
-			end
-			rejectedNumeric = false
-			local changed = inputObject.Value ~= nextText
-			inputObject.Value = nextText
-			if box.Text ~= nextText then
-				box.Text = nextText
-			end
-			if not changed then
-				return
-			end
-			Registry.notifyDependents(inputObject)
-			if config.Callback then
-				task.spawn(config.Callback, nextText)
-			end
-			if inputObject.Changed then
-				task.spawn(inputObject.Changed, nextText)
-			end
-		end
-
-		function inputObject:SetText(newText: string)
-			if inputTitle ~= nil then
-				inputTitle.Text = Common.formatText(newText)
-			end
-		end
-
-		function inputObject:OnChanged(callback: (value: string) -> ())
-			inputObject.Changed = callback
-		end
-
-		function inputObject:SetVisible(visible: boolean)
-			Common.setRowVisible(row, visible)
-		end
-
-		function inputObject:SetTextSize(size: number?): boolean
-			return setTargetsTextSize(inputTextTargets, size, syncInputLayout)
-		end
-
-		Overlay.bindTooltip(box, config.Tooltip)
-		box.MouseEnter:Connect(function()
-			Common.tweenBorderToken(inputStroke, "Color", "AccentPrimary")
-		end)
-		box.MouseLeave:Connect(function()
-			if not isFocused then
-				Common.tweenBorderToken(inputStroke, "Color", "BorderOuter")
-			end
-		end)
-		box.Focused:Connect(function()
-			isFocused = true
-			Common.tweenBorderToken(inputStroke, "Color", "AccentPrimary")
-			Overlay.tweenTheme(inputInner, { BackgroundColor3 = "BgCanvas" }, 0.10)
-		end)
-		box.FocusLost:Connect(function()
-			isFocused = false
-			Overlay.tweenTheme(inputInner, { BackgroundColor3 = "BgElevated" }, 0.10)
-			inputObject:SetValue(box.Text)
-			if rejectedNumeric then
-				Common.tweenBorderToken(inputStroke, "Color", "StatusDanger")
-				task.delay(0.25, function()
-					if not isFocused and inputStroke.Parent ~= nil then
-						Common.tweenBorderToken(inputStroke, "Color", "BorderOuter")
-					end
-				end)
-			else
-				Common.tweenBorderToken(inputStroke, "Color", "BorderOuter")
-			end
-		end)
-
-		if not config.Finished then
-			box:GetPropertyChangedSignal("Text"):Connect(function()
-				if config.Numeric and box.Text ~= "" and tonumber(box.Text) == nil then
-					return
-				end
-				inputObject.Value = box.Text
-				Registry.notifyDependents(inputObject)
-				if config.Callback then
-					task.spawn(config.Callback, box.Text)
-				end
-				if inputObject.Changed then
-					task.spawn(inputObject.Changed, box.Text)
-				end
-			end)
-		end
-
-		registerSearchEntry(widgetContext, config.Text or idx, row)
-		widgetContext.library.Options[idx] = inputObject
-		return inputObject
-	end
-
-	function Widgets.addBlank(widgetContext: WidgetContext, size: number?)
-		Theme.create("Frame", {
-			Name = "Blank",
-			LayoutOrder = widgetContext.nextOrder(),
-			Size = UDim2.new(1, 0, 0, math.max(0, size or 6)),
-			BackgroundTransparency = 1,
-			ZIndex = Registry.zLayers.Base + 1,
-			Parent = widgetContext.container,
-		})
-	end
+	local DependencyBox = {}
 
 	local function evaluateDependencyRule(control: any, expected: any): boolean
 		if control == nil then
@@ -7947,7 +8226,10 @@ __modules["Components/Widgets"] = function()
 		return control.Value == expected
 	end
 
-	function Widgets.addDependencyBox(widgetContext: WidgetContext)
+	function DependencyBox.addDependencyBox(
+		widgetContext: Shared.WidgetContext,
+		attachContainerMethods: (target: any, context: Shared.WidgetContext) -> ()
+	)
 		local dependencyFrame = Theme.create("Frame", {
 			Name = "DependencyBox",
 			LayoutOrder = widgetContext.nextOrder(),
@@ -7964,7 +8246,7 @@ __modules["Components/Widgets"] = function()
 		local orderCounter = 0
 		local isShown = true
 		local animNonce = 0
-		local childContext: WidgetContext = {
+		local childContext: Shared.WidgetContext = {
 			library = widgetContext.library,
 			tab = widgetContext.tab,
 			groupbox = widgetContext.groupbox,
@@ -8040,9 +8322,35 @@ __modules["Components/Widgets"] = function()
 			dependencyBox:Update()
 		end
 
-		Widgets.attachContainerMethods(dependencyBox, childContext)
+		attachContainerMethods(dependencyBox, childContext)
 		Registry.registerDependencyBox(dependencyBox)
 		return dependencyBox
+	end
+
+	return DependencyBox
+end
+
+__modules["Components/Widgets"] = function()
+	local Shared = __require("Components/Widgets/Shared")
+	local Controls = __require("Components/Widgets/Controls")
+	local Dropdown = __require("Components/Widgets/Dropdown")
+	local DependencyBox = __require("Components/Widgets/DependencyBox")
+
+	local Widgets = {}
+
+	export type WidgetContext = Shared.WidgetContext
+
+	Widgets.addDivider = Controls.addDivider
+	Widgets.addBlank = Controls.addBlank
+	Widgets.addLabel = Controls.addLabel
+	Widgets.addToggle = Controls.addToggle
+	Widgets.addButton = Controls.addButton
+	Widgets.addSlider = Controls.addSlider
+	Widgets.addInput = Controls.addInput
+	Widgets.addDropdown = Dropdown.addDropdown
+
+	function Widgets.addDependencyBox(widgetContext: WidgetContext)
+		return DependencyBox.addDependencyBox(widgetContext, Widgets.attachContainerMethods)
 	end
 
 	function Widgets.attachContainerMethods(target: any, widgetContext: WidgetContext)
@@ -8524,7 +8832,6 @@ __modules["Containers/Tab"] = function()
 			BackgroundTransparency = 1,
 			Text = displayTabName,
 			TextSize = 11,
-			FontFace = Theme.Fonts.PrimaryMedium,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			Visible = displayTabName ~= "",
@@ -8532,8 +8839,7 @@ __modules["Containers/Tab"] = function()
 			Parent = contentStack,
 		}, {
 			TextColor3 = "TextSecondary",
-		}) :: TextLabel
-		Theme.registerFont(navTitle, "PrimaryMedium")
+		}, "PrimaryMedium") :: TextLabel
 
 		local lastNavTitleHeight = -1
 		local function syncNavTitleHeight()
@@ -8658,7 +8964,7 @@ __modules["Containers/Tab"] = function()
 			iconImage.Image = assetId
 			iconImage.Visible = true
 			glyphLabel.Visible = false
-		end)
+		end, iconImage)
 
 		function tabObject:SetTileMetrics(tileHeight: number, iconSize: number)
 			navButton.Size = UDim2.new(1, 0, 0, tileHeight)
@@ -8785,6 +9091,556 @@ __modules["Containers/Tab"] = function()
 	return Tab
 end
 
+__modules["Containers/Window/FlipTransition"] = function()
+	local Registry = __require("Core/Registry")
+	local Theme = __require("Core/Theme")
+	local Overlay = __require("Core/Overlay")
+	local Common = __require("Components/Common")
+
+	local FlipTransition = {}
+
+	local SHOWCASE_GROW_SPLIT = 0.42
+	local SHOWCASE_MIN_SCALE = 0.34
+	local SHOWCASE_OPEN_DURATION = 0.78
+	local SHOWCASE_CLOSE_DURATION = 0.66
+	local SHOWCASE_SPINE_WIDTH = 6
+	local SHOWCASE_PERSPECTIVE_BOW = 0.03
+	local SHOWCASE_GLARE_SEQUENCE = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.42, 1),
+		NumberSequenceKeypoint.new(0.50, 0.90),
+		NumberSequenceKeypoint.new(0.58, 1),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+
+	local function evaluateSmootherstep(unitProgress: number): number
+		local t = math.clamp(unitProgress, 0, 1)
+		return t * t * t * (t * (t * 6 - 15) + 10)
+	end
+
+	local function calculateWindowCenter(mainFrame: Frame, windowSize: Vector2, scale: number): UDim2
+		local position = mainFrame.Position
+		return UDim2.new(
+			position.X.Scale,
+			position.X.Offset + math.round((windowSize.X * scale) * 0.5),
+			position.Y.Scale,
+			position.Y.Offset + math.round((windowSize.Y * scale) * 0.5)
+		)
+	end
+
+	local function offsetUDim2(base: UDim2, offsetX: number, offsetY: number): UDim2
+		return UDim2.new(base.X.Scale, base.X.Offset + offsetX, base.Y.Scale, base.Y.Offset + offsetY)
+	end
+
+	function FlipTransition.new(
+		screenGui: ScreenGui,
+		mainFrame: Frame,
+		sidebarWidth: number,
+		initialOpen: boolean,
+		enabled: boolean,
+		getSizeAndScale: () -> (Vector2, number)
+	)
+		local initialWindowSize = getSizeAndScale()
+		local showcaseCard = Theme.create("Frame", {
+			Name = "ShowcaseFlipCard",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(initialWindowSize.X, initialWindowSize.Y),
+			BorderSizePixel = 0,
+			ClipsDescendants = true,
+			Visible = false,
+			ZIndex = Registry.zLayers.Modal,
+			Parent = screenGui,
+		}, {
+			BackgroundColor3 = "BgCanvas",
+		}) :: Frame
+		local cardStroke = Common.addStroke(showcaseCard, "BorderStrong", 1)
+
+		local animDrive = Theme.create("NumberValue", {
+			Name = "FlipProgressDrive",
+			Value = 0,
+			Parent = showcaseCard,
+		}) :: NumberValue
+
+		local accentTop = Theme.create("Frame", {
+			Name = "ShowcaseAccentTop",
+			Size = UDim2.new(1, 0, 0, 2),
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Modal + 5,
+			Parent = showcaseCard,
+		}, {
+			BackgroundColor3 = "AccentPrimary",
+		}) :: Frame
+
+		local spineHighlight = Theme.create("Frame", {
+			Name = "ShowcaseSpineHighlight",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Modal + 6,
+			Parent = showcaseCard,
+		}, {
+			BackgroundColor3 = "AccentPrimary",
+		}) :: Frame
+
+		local glareOverlay = Theme.create("Frame", {
+			Name = "ShowcaseGlare",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 0,
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Modal + 5,
+			Parent = showcaseCard,
+		}, {
+			BackgroundColor3 = "TextPrimary",
+		}) :: Frame
+
+		local glareGradient = Theme.create("UIGradient", {
+			Rotation = 22,
+			Transparency = SHOWCASE_GLARE_SEQUENCE,
+			Offset = Vector2.new(-0.9, 0),
+			Parent = glareOverlay,
+		}) :: UIGradient
+
+		local backFace = Theme.create("Frame", {
+			Name = "BackFace",
+			Size = UDim2.fromScale(1, 1),
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Modal + 2,
+			Parent = showcaseCard,
+		}, {
+			BackgroundColor3 = "BgSidebar",
+		}) :: Frame
+
+		local frontShell = Theme.create("Frame", {
+			Name = "FrontShell",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Visible = false,
+			ZIndex = Registry.zLayers.Modal + 2,
+			Parent = showcaseCard,
+		}) :: Frame
+
+		-- Proportional X scales allow the front layout to foreshorten with the flip without left-edge clipping.
+		local initialSidebarRatio = math.clamp(sidebarWidth / math.max(1, initialWindowSize.X), 0.05, 0.45)
+		local shellSidebar = Theme.create("Frame", {
+			Size = UDim2.fromScale(initialSidebarRatio, 1),
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Modal + 2,
+			Parent = frontShell,
+		}, {
+			BackgroundColor3 = "BgSidebar",
+		}) :: Frame
+
+		Theme.create("Frame", {
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.fromScale(1, 0),
+			Size = UDim2.new(0, 1, 1, 0),
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Modal + 3,
+			Parent = shellSidebar,
+		}, {
+			BackgroundColor3 = "BorderSubtle",
+		})
+
+		local shellContent = Theme.create("Frame", {
+			Position = UDim2.fromScale(initialSidebarRatio, 0),
+			Size = UDim2.fromScale(1 - initialSidebarRatio, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Modal + 2,
+			Parent = frontShell,
+		}) :: Frame
+
+		Theme.create("Frame", {
+			Position = UDim2.fromOffset(0, 57),
+			Size = UDim2.new(1, 0, 0, 1),
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Modal + 3,
+			Parent = shellContent,
+		}, {
+			BackgroundColor3 = "BorderSubtle",
+		})
+
+		local shellLeftCol = Theme.create("Frame", {
+			Position = UDim2.new(0.03, 0, 0, 74),
+			Size = UDim2.new(0.45, 0, 1, -92),
+			BackgroundTransparency = 0.25,
+			ZIndex = Registry.zLayers.Modal + 2,
+			Parent = shellContent,
+		}, {
+			BackgroundColor3 = "BgSurface",
+		}) :: Frame
+		Common.addStroke(shellLeftCol, "BorderSubtle", 1)
+
+		local shellRightCol = Theme.create("Frame", {
+			Position = UDim2.new(0.52, 0, 0, 74),
+			Size = UDim2.new(0.45, 0, 1, -92),
+			BackgroundTransparency = 0.25,
+			ZIndex = Registry.zLayers.Modal + 2,
+			Parent = shellContent,
+		}, {
+			BackgroundColor3 = "BgSurface",
+		}) :: Frame
+		Common.addStroke(shellRightCol, "BorderSubtle", 1)
+
+		local flipState = {
+			enabled = enabled,
+			progress = if initialOpen then 1 else 0,
+			startProgress = if initialOpen then 1 else 0,
+			targetProgress = if initialOpen then 1 else 0,
+			lastSidebarRatio = initialSidebarRatio,
+		}
+
+		local function applyFlipProgress(rawProgress: number)
+			local progress = math.clamp(rawProgress, 0, 1)
+			local windowSize, activeScale = getSizeAndScale()
+			local windowCenter = calculateWindowCenter(mainFrame, windowSize, activeScale)
+			local renderedWidth = windowSize.X * activeScale
+			local renderedHeight = windowSize.Y * activeScale
+
+			if progress <= SHOWCASE_GROW_SPLIT then
+				local normalizedStep = progress / SHOWCASE_GROW_SPLIT
+				local eased = evaluateSmootherstep(normalizedStep)
+				local scaleFactor = SHOWCASE_MIN_SCALE + ((1 - SHOWCASE_MIN_SCALE) * eased)
+				local cardWidth = math.max(12, math.round(renderedWidth * scaleFactor))
+				local cardHeight = math.max(12, math.round(renderedHeight * scaleFactor))
+				local verticalOffset = math.round(16 * (1 - eased))
+				local edgeAlpha = if normalizedStep < 0.35 then (1 - (normalizedStep / 0.35)) else 0
+
+				showcaseCard.Size = UDim2.fromOffset(cardWidth, cardHeight)
+				showcaseCard.Position = offsetUDim2(windowCenter, 0, verticalOffset)
+				frontShell.Visible = false
+				backFace.Visible = true
+				showcaseCard.BackgroundTransparency = edgeAlpha
+				backFace.BackgroundTransparency = edgeAlpha
+				cardStroke.Transparency = edgeAlpha
+				accentTop.BackgroundTransparency = edgeAlpha
+				glareOverlay.BackgroundTransparency = edgeAlpha
+				glareGradient.Offset = Vector2.new(-0.9 + (0.6 * eased), 0)
+				spineHighlight.BackgroundTransparency = 1
+				return
+			end
+
+			local normalizedStep = (progress - SHOWCASE_GROW_SPLIT) / (1 - SHOWCASE_GROW_SPLIT)
+			local eased = evaluateSmootherstep(normalizedStep)
+			local rotationAngle = math.pi * (1 - eased)
+			local cosTheta = math.cos(rotationAngle)
+			local absCosTheta = math.abs(cosTheta)
+			local sinTheta = math.sin(rotationAngle)
+
+			local perspectiveScaleY = 1 + (SHOWCASE_PERSPECTIVE_BOW * sinTheta)
+			local cardWidth = math.max(SHOWCASE_SPINE_WIDTH, math.round(renderedWidth * absCosTheta))
+			local cardHeight = math.max(16, math.round(renderedHeight * perspectiveScaleY))
+
+			showcaseCard.Size = UDim2.fromOffset(cardWidth, cardHeight)
+			showcaseCard.Position = windowCenter
+			cardStroke.Transparency = 0
+			accentTop.BackgroundTransparency = 0
+			glareOverlay.BackgroundTransparency = 0
+			glareGradient.Offset = Vector2.new(-0.3 + (1.2 * eased), 0)
+			spineHighlight.BackgroundTransparency = 1 - (math.pow(sinTheta, 8) * 0.34)
+
+			if cosTheta >= 0 then
+				backFace.Visible = false
+				frontShell.Visible = true
+				showcaseCard.BackgroundTransparency = Theme.CurrentSurface.WindowTransparency
+				local sidebarRatio = math.clamp(sidebarWidth / math.max(1, windowSize.X), 0.05, 0.45)
+				if sidebarRatio ~= flipState.lastSidebarRatio then
+					flipState.lastSidebarRatio = sidebarRatio
+					shellSidebar.Size = UDim2.fromScale(sidebarRatio, 1)
+					shellContent.Position = UDim2.fromScale(sidebarRatio, 0)
+					shellContent.Size = UDim2.fromScale(1 - sidebarRatio, 1)
+				end
+			else
+				frontShell.Visible = false
+				backFace.Visible = true
+				showcaseCard.BackgroundTransparency = 0
+				backFace.BackgroundTransparency = 0
+			end
+		end
+
+		-- Linear driver updates one continuous [0, 1] curve so mid-flip reversals remain continuous without dual-tween hitches.
+		Registry.trackSignal(animDrive:GetPropertyChangedSignal("Value"):Connect(function()
+			if Registry.activeTweens[animDrive] ~= nil and showcaseCard.Visible and not Registry.isUnloaded then
+				local driverValue = math.clamp(animDrive.Value, 0, 1)
+				local interpolated = flipState.startProgress + ((flipState.targetProgress - flipState.startProgress) * driverValue)
+				flipState.progress = interpolated
+				applyFlipProgress(interpolated)
+			end
+		end))
+
+		local function tweenFlip(
+			targetProgress: number,
+			fullDuration: number,
+			activeNonce: number,
+			isStillValid: (nonce: number) -> boolean,
+			onDone: () -> ()
+		)
+			Registry.cancelTween(animDrive)
+			local delta = math.abs(targetProgress - flipState.progress)
+			if delta <= 0.001 then
+				flipState.progress = targetProgress
+				applyFlipProgress(targetProgress)
+				if isStillValid(activeNonce) and not Registry.isUnloaded then
+					onDone()
+				end
+				return
+			end
+
+			flipState.startProgress = flipState.progress
+			flipState.targetProgress = targetProgress
+			animDrive.Value = 0
+
+			local scaledDuration = math.max(0.10, fullDuration * delta)
+			Overlay.tween(animDrive, scaledDuration, { Value = 1 }, function()
+				if isStillValid(activeNonce) and not Registry.isUnloaded then
+					flipState.progress = targetProgress
+					applyFlipProgress(targetProgress)
+					onDone()
+				end
+			end, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut)
+		end
+
+		local controller = {}
+
+		function controller.isEnabled(): boolean
+			return flipState.enabled
+		end
+
+		function controller.setEnabled(nextEnabled: boolean)
+			flipState.enabled = nextEnabled == true
+		end
+
+		function controller.cancel()
+			Registry.cancelTween(animDrive)
+		end
+
+		function controller.hideImmediate(progressValue: number)
+			flipState.progress = progressValue
+			showcaseCard.Visible = false
+		end
+
+		function controller.playOpen(activeNonce: number, isStillValid: (nonce: number) -> boolean, onDone: () -> ())
+			if not showcaseCard.Visible then
+				flipState.progress = 0
+			end
+			applyFlipProgress(flipState.progress)
+			showcaseCard.Visible = true
+			tweenFlip(1, SHOWCASE_OPEN_DURATION, activeNonce, isStillValid, function()
+				showcaseCard.Visible = false
+				onDone()
+			end)
+		end
+
+		function controller.playClose(
+			activeNonce: number,
+			isStillValid: (nonce: number) -> boolean,
+			wasMainVisible: boolean,
+			onDone: () -> ()
+		)
+			if wasMainVisible then
+				flipState.progress = 1
+			end
+			applyFlipProgress(flipState.progress)
+			showcaseCard.Visible = true
+			tweenFlip(0, SHOWCASE_CLOSE_DURATION, activeNonce, isStillValid, function()
+				showcaseCard.Visible = false
+				onDone()
+			end)
+		end
+
+		return controller
+	end
+
+	return FlipTransition
+end
+
+__modules["Containers/Window/CustomCursor"] = function()
+	local Services = __require("Core/Services")
+	local Registry = __require("Core/Registry")
+	local Theme = __require("Core/Theme")
+
+	local CustomCursor = {}
+
+	function CustomCursor.new(screenGui: ScreenGui, initialEnabled: boolean)
+		-- Keeps Roblox's cursor unlocked in first-person / LockCenter camera games while the UI is open.
+		local modalButton = Theme.create("TextButton", {
+			Name = "ModalUnlocker",
+			Size = UDim2.fromOffset(0, 0),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Text = "",
+			Active = false,
+			Selectable = false,
+			Visible = true,
+			Modal = false,
+			ZIndex = 0,
+			Parent = screenGui,
+		}) :: TextButton
+
+		local cursorState = {
+			enabled = initialEnabled,
+			active = false,
+			hasSavedMouseIcon = false,
+			savedMouseIconEnabled = true,
+			cachedAccentColor = nil :: Color3?,
+			cachedBgCanvas = nil :: Color3?,
+			cachedOutlineColor = nil :: Color3?,
+			lastMouseX = -1,
+			lastMouseY = -1,
+			fill = nil :: any,
+			outline = nil :: any,
+			connection = nil :: RBXScriptConnection?,
+		}
+
+		local function ensureDrawings(): boolean
+			if cursorState.fill ~= nil and cursorState.outline ~= nil then
+				return true
+			end
+			local fill = Services.createDrawing("Triangle")
+			if fill == nil then
+				return false
+			end
+			local outline = Services.createDrawing("Triangle")
+			if outline == nil then
+				Services.destroyDrawing(fill)
+				return false
+			end
+
+			fill.Thickness = 1
+			fill.Filled = true
+			fill.Transparency = 1
+			fill.ZIndex = 1000
+			fill.Visible = false
+
+			outline.Thickness = 1
+			outline.Filled = false
+			outline.Transparency = 1
+			outline.ZIndex = 1001
+			outline.Visible = false
+
+			cursorState.fill = fill
+			cursorState.outline = outline
+			return true
+		end
+
+		local function updateFrame()
+			if not cursorState.active or Registry.isUnloaded or screenGui.Parent == nil then
+				return
+			end
+			local userInput = Services.UserInputService
+			if userInput.MouseIconEnabled then
+				userInput.MouseIconEnabled = false
+			end
+
+			local fill = cursorState.fill
+			local outline = cursorState.outline
+			local accentColor = Theme.Current.AccentPrimary
+			if cursorState.cachedAccentColor ~= accentColor then
+				cursorState.cachedAccentColor = accentColor
+				fill.Color = accentColor
+			end
+			local bgCanvas = Theme.Current.BgCanvas
+			if cursorState.cachedBgCanvas ~= bgCanvas or cursorState.cachedOutlineColor == nil then
+				cursorState.cachedBgCanvas = bgCanvas
+				local outlineColor = Theme.getColor("BorderOuter")
+				cursorState.cachedOutlineColor = outlineColor
+				outline.Color = outlineColor
+			end
+
+			local mousePos = userInput:GetMouseLocation()
+			local mouseX = mousePos.X
+			local mouseY = mousePos.Y
+			if cursorState.lastMouseX ~= mouseX or cursorState.lastMouseY ~= mouseY or not fill.Visible then
+				cursorState.lastMouseX = mouseX
+				cursorState.lastMouseY = mouseY
+				local pointA = Vector2.new(mouseX, mouseY)
+				local pointB = Vector2.new(mouseX + 16, mouseY + 6)
+				local pointC = Vector2.new(mouseX + 6, mouseY + 16)
+				fill.PointA = pointA
+				fill.PointB = pointB
+				fill.PointC = pointC
+				outline.PointA = pointA
+				outline.PointB = pointB
+				outline.PointC = pointC
+			end
+			if not fill.Visible then
+				fill.Visible = true
+			end
+			if not outline.Visible then
+				outline.Visible = true
+			end
+		end
+
+		local function stopLoop()
+			cursorState.active = false
+			cursorState.lastMouseX = -1
+			cursorState.lastMouseY = -1
+			if cursorState.connection ~= nil then
+				cursorState.connection:Disconnect()
+				cursorState.connection = nil
+			end
+			if cursorState.fill ~= nil then
+				cursorState.fill.Visible = false
+			end
+			if cursorState.outline ~= nil then
+				cursorState.outline.Visible = false
+			end
+		end
+
+		local controller = {}
+
+		function controller.sync(isOpen: boolean)
+			modalButton.Modal = isOpen
+
+			if not isOpen then
+				stopLoop()
+				if cursorState.hasSavedMouseIcon then
+					Services.UserInputService.MouseIconEnabled = cursorState.savedMouseIconEnabled
+					cursorState.hasSavedMouseIcon = false
+				end
+				return
+			end
+
+			if not cursorState.hasSavedMouseIcon then
+				cursorState.savedMouseIconEnabled = Services.UserInputService.MouseIconEnabled == true
+				cursorState.hasSavedMouseIcon = true
+			end
+
+			if cursorState.enabled and ensureDrawings() then
+				cursorState.active = true
+				if cursorState.connection == nil then
+					cursorState.connection = Services.RunService.RenderStepped:Connect(updateFrame)
+				end
+				updateFrame()
+			else
+				stopLoop()
+				Services.UserInputService.MouseIconEnabled = true
+			end
+		end
+
+		function controller.setEnabled(nextEnabled: boolean, isWindowOpen: boolean)
+			cursorState.enabled = nextEnabled == true
+			if isWindowOpen then
+				controller.sync(true)
+			end
+		end
+
+		table.insert(Registry.unloadCallbacks, function()
+			controller.sync(false)
+			Services.destroyDrawing(cursorState.fill)
+			Services.destroyDrawing(cursorState.outline)
+			cursorState.fill = nil
+			cursorState.outline = nil
+		end)
+
+		return controller
+	end
+
+	return CustomCursor
+end
+
 __modules["Containers/Window"] = function()
 	local Services = __require("Core/Services")
 	local Registry = __require("Core/Registry")
@@ -8795,6 +9651,8 @@ __modules["Containers/Window"] = function()
 	local Common = __require("Components/Common")
 	local Hud = __require("Containers/Hud")
 	local Tab = __require("Containers/Tab")
+	local FlipTransition = __require("Containers/Window/FlipTransition")
+	local CustomCursor = __require("Containers/Window/CustomCursor")
 
 	local Window = {}
 
@@ -8941,14 +9799,12 @@ __modules["Containers/Window"] = function()
 			BackgroundTransparency = 1,
 			Text = "workspace",
 			TextSize = 10,
-			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = Registry.zLayers.StickyHeader + 1,
 			Parent = headerMeta,
 		}, {
 			TextColor3 = "TextMuted",
-		}) :: TextLabel
-		Theme.registerFont(breadcrumbLabel, "Mono")
+		}, "Mono") :: TextLabel
 
 		local subtitleLabel = Theme.create("TextLabel", {
 			Name = "SubtitleLabel",
@@ -8958,15 +9814,13 @@ __modules["Containers/Window"] = function()
 			BackgroundTransparency = 1,
 			Text = "",
 			TextSize = 10,
-			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Visible = false,
 			ZIndex = Registry.zLayers.StickyHeader + 1,
 			Parent = headerMeta,
 		}, {
 			TextColor3 = "TextMuted",
-		}) :: TextLabel
-		Theme.registerFont(subtitleLabel, "Mono")
+		}, "Mono") :: TextLabel
 
 		local pageTitleLabel = Theme.create("TextLabel", {
 			Position = UDim2.fromOffset(14, 18),
@@ -8974,15 +9828,13 @@ __modules["Containers/Window"] = function()
 			BackgroundTransparency = 1,
 			Text = "overview",
 			TextSize = 16,
-			FontFace = Theme.Fonts.PrimaryBold,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			ZIndex = Registry.zLayers.StickyHeader + 1,
 			Parent = topHeader,
 		}, {
 			TextColor3 = "TextPrimary",
-		}) :: TextLabel
-		Theme.registerFont(pageTitleLabel, "PrimaryBold")
+		}, "PrimaryBold") :: TextLabel
 
 		local showSearch = config.ShowSearch ~= false
 		local initialPrefix = if config.PresetPrefix ~= nil then config.PresetPrefix else "preset: "
@@ -9009,14 +9861,12 @@ __modules["Containers/Window"] = function()
 			BackgroundTransparency = 1,
 			Text = Common.formatText(initialPrefix .. initialValue),
 			TextSize = 10,
-			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			ZIndex = Registry.zLayers.StickyHeader + 2,
 			Parent = configStatusPill,
 		}, {
 			TextColor3 = "TextMuted",
-		}) :: TextLabel
-		Theme.registerFont(configStatusLabel, "Mono")
+		}, "Mono") :: TextLabel
 
 		local searchWrap = Theme.create("Frame", {
 			Name = "SearchWrap",
@@ -9104,15 +9954,13 @@ __modules["Containers/Window"] = function()
 			AutoButtonColor = false,
 			Text = "×",
 			TextSize = 12,
-			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			Visible = false,
 			ZIndex = Registry.zLayers.StickyHeader + 3,
 			Parent = searchWrap,
 		}, {
 			TextColor3 = "TextMuted",
-		}) :: TextButton
-		Theme.registerFont(clearButton, "Mono")
+		}, "Mono") :: TextButton
 
 		local shortcutBadge = Theme.create("TextLabel", {
 			Name = "ShortcutHint",
@@ -9121,16 +9969,14 @@ __modules["Containers/Window"] = function()
 			Size = UDim2.fromOffset(38, 16),
 			Text = "ctrl+k",
 			TextSize = 9,
-			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			ZIndex = Registry.zLayers.StickyHeader + 2,
 			Parent = searchWrap,
 		}, {
 			BackgroundColor3 = "BgCanvas",
 			TextColor3 = "TextMuted",
-		}) :: TextLabel
+		}, "Mono") :: TextLabel
 		Common.addStroke(shortcutBadge, "BorderSubtle", 1)
-		Theme.registerFont(shortcutBadge, "Mono")
 
 		return {
 			topHeader = topHeader,
@@ -9153,218 +9999,9 @@ __modules["Containers/Window"] = function()
 		}
 	end
 
-	local SHOWCASE_GROW_SPLIT = 0.42
-	local SHOWCASE_MIN_SCALE = 0.34
-	local SHOWCASE_OPEN_DURATION = 0.78
-	local SHOWCASE_CLOSE_DURATION = 0.66
-	local SHOWCASE_SPINE_WIDTH = 6
-	local SHOWCASE_PERSPECTIVE_BOW = 0.03
-	local SHOWCASE_GLARE_SEQUENCE = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.42, 1),
-		NumberSequenceKeypoint.new(0.50, 0.90),
-		NumberSequenceKeypoint.new(0.58, 1),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-
-	type ShowcaseShell = {
-		card: Frame,
-		cardStroke: UIStroke,
-		accentTop: Frame,
-		spineHighlight: Frame,
-		glareOverlay: Frame,
-		glareGradient: UIGradient,
-		backFace: Frame,
-		frontShell: Frame,
-		shellSidebar: Frame,
-		shellContent: Frame,
-		animDrive: NumberValue,
-	}
-
-	local function evaluateSmootherstep(unitProgress: number): number
-		local t = math.clamp(unitProgress, 0, 1)
-		return t * t * t * (t * (t * 6 - 15) + 10)
-	end
-
-	local function calculateWindowCenter(mainFrame: Frame, windowSize: Vector2, scale: number): UDim2
-		local position = mainFrame.Position
-		return UDim2.new(
-			position.X.Scale,
-			position.X.Offset + math.round((windowSize.X * scale) * 0.5),
-			position.Y.Scale,
-			position.Y.Offset + math.round((windowSize.Y * scale) * 0.5)
-		)
-	end
-
-	local function buildShowcaseShell(
-		screenGui: ScreenGui,
-		windowSize: Vector2,
-		sidebarWidth: number
-	): ShowcaseShell
-		local showcaseCard = Theme.create("Frame", {
-			Name = "ShowcaseFlipCard",
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromOffset(windowSize.X, windowSize.Y),
-			BorderSizePixel = 0,
-			ClipsDescendants = true,
-			Visible = false,
-			ZIndex = Registry.zLayers.Modal,
-			Parent = screenGui,
-		}, {
-			BackgroundColor3 = "BgCanvas",
-		}) :: Frame
-		local cardStroke = Common.addStroke(showcaseCard, "BorderStrong", 1)
-
-		local animDrive = Theme.create("NumberValue", {
-			Name = "FlipProgressDrive",
-			Value = 0,
-			Parent = showcaseCard,
-		}) :: NumberValue
-
-		local accentTop = Theme.create("Frame", {
-			Name = "ShowcaseAccentTop",
-			Size = UDim2.new(1, 0, 0, 2),
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Modal + 5,
-			Parent = showcaseCard,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
-		}) :: Frame
-
-		local spineHighlight = Theme.create("Frame", {
-			Name = "ShowcaseSpineHighlight",
-			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Modal + 6,
-			Parent = showcaseCard,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
-		}) :: Frame
-
-		local glareOverlay = Theme.create("Frame", {
-			Name = "ShowcaseGlare",
-			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 0,
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Modal + 5,
-			Parent = showcaseCard,
-		}, {
-			BackgroundColor3 = "TextPrimary",
-		}) :: Frame
-
-		local glareGradient = Theme.create("UIGradient", {
-			Rotation = 22,
-			Transparency = SHOWCASE_GLARE_SEQUENCE,
-			Offset = Vector2.new(-0.9, 0),
-			Parent = glareOverlay,
-		}) :: UIGradient
-
-		local showcaseBackFace = Theme.create("Frame", {
-			Name = "BackFace",
-			Size = UDim2.fromScale(1, 1),
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Modal + 2,
-			Parent = showcaseCard,
-		}, {
-			BackgroundColor3 = "BgSidebar",
-		}) :: Frame
-
-		local showcaseFrontShell = Theme.create("Frame", {
-			Name = "FrontShell",
-			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			Visible = false,
-			ZIndex = Registry.zLayers.Modal + 2,
-			Parent = showcaseCard,
-		}) :: Frame
-
-		-- Proportional X scales allow the front layout to foreshorten with the flip without left-edge clipping.
-		local initialSidebarRatio = math.clamp(sidebarWidth / math.max(1, windowSize.X), 0.05, 0.45)
-		local shellSidebar = Theme.create("Frame", {
-			Size = UDim2.fromScale(initialSidebarRatio, 1),
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Modal + 2,
-			Parent = showcaseFrontShell,
-		}, {
-			BackgroundColor3 = "BgSidebar",
-		}) :: Frame
-
-		Theme.create("Frame", {
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.fromScale(1, 0),
-			Size = UDim2.new(0, 1, 1, 0),
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Modal + 3,
-			Parent = shellSidebar,
-		}, {
-			BackgroundColor3 = "BorderSubtle",
-		})
-
-		local shellContent = Theme.create("Frame", {
-			Position = UDim2.fromScale(initialSidebarRatio, 0),
-			Size = UDim2.fromScale(1 - initialSidebarRatio, 1),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Modal + 2,
-			Parent = showcaseFrontShell,
-		}) :: Frame
-
-		Theme.create("Frame", {
-			Position = UDim2.fromOffset(0, 57),
-			Size = UDim2.new(1, 0, 0, 1),
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Modal + 3,
-			Parent = shellContent,
-		}, {
-			BackgroundColor3 = "BorderSubtle",
-		})
-
-		local shellLeftCol = Theme.create("Frame", {
-			Position = UDim2.new(0.03, 0, 0, 74),
-			Size = UDim2.new(0.45, 0, 1, -92),
-			BackgroundTransparency = 0.25,
-			ZIndex = Registry.zLayers.Modal + 2,
-			Parent = shellContent,
-		}, {
-			BackgroundColor3 = "BgSurface",
-		}) :: Frame
-		Common.addStroke(shellLeftCol, "BorderSubtle", 1)
-
-		local shellRightCol = Theme.create("Frame", {
-			Position = UDim2.new(0.52, 0, 0, 74),
-			Size = UDim2.new(0.45, 0, 1, -92),
-			BackgroundTransparency = 0.25,
-			ZIndex = Registry.zLayers.Modal + 2,
-			Parent = shellContent,
-		}, {
-			BackgroundColor3 = "BgSurface",
-		}) :: Frame
-		Common.addStroke(shellRightCol, "BorderSubtle", 1)
-
-		return {
-			card = showcaseCard,
-			cardStroke = cardStroke,
-			accentTop = accentTop,
-			spineHighlight = spineHighlight,
-			glareOverlay = glareOverlay,
-			glareGradient = glareGradient,
-			backFace = showcaseBackFace,
-			frontShell = showcaseFrontShell,
-			shellSidebar = shellSidebar,
-			shellContent = shellContent,
-			animDrive = animDrive,
-		}
-	end
-
-	local function offsetUDim2(base: UDim2, offsetX: number, offsetY: number): UDim2
-		return UDim2.new(base.X.Scale, base.X.Offset + offsetX, base.Y.Scale, base.Y.Offset + offsetY)
-	end
-
 	function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConfig)
 		local initialViewport = Common.getViewportSize(screenGui)
+		Registry.viewportSize = initialViewport
 		local rawSize: any = config.Size
 		local defaultSize: Vector2
 		if rawSize == nil then
@@ -9476,21 +10113,6 @@ __modules["Containers/Window"] = function()
 		}, {
 			BackgroundColor3 = "BgCanvas",
 		}) :: Frame
-
-		-- Keeps Roblox's cursor unlocked in first-person / LockCenter camera games while the UI is open.
-		local modalButton = Theme.create("TextButton", {
-			Name = "ModalUnlocker",
-			Size = UDim2.fromOffset(0, 0),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			Text = "",
-			Active = false,
-			Selectable = false,
-			Visible = true,
-			Modal = false,
-			ZIndex = 0,
-			Parent = screenGui,
-		}) :: TextButton
 		Common.addStroke(mainFrame, "BorderSubtle", 1)
 		Theme.registerSurface(mainFrame, { BackgroundTransparency = "WindowTransparency" })
 		local _, mainSpecularGradient = Common.addSpecularTopLine(mainFrame, "AccentPrimary", Registry.zLayers.StickyHeader + 2)
@@ -9556,15 +10178,13 @@ __modules["Containers/Window"] = function()
 			BackgroundTransparency = 1,
 			Text = "",
 			TextSize = 10,
-			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			ZIndex = Registry.zLayers.StickyHeader + 1,
 			Parent = footerBar,
 		}, {
 			TextColor3 = "TextMuted",
-		}) :: TextLabel
-		Theme.registerFont(footerLabel, "Mono")
+		}, "Mono") :: TextLabel
 
 		local function getRenderedWindowSize(): Vector2
 			return Vector2.new(currentWindowSize.X * activeBaseScale, currentWindowSize.Y * activeBaseScale)
@@ -9812,8 +10432,6 @@ __modules["Containers/Window"] = function()
 		end
 
 		local lastSearchQuery = ""
-		local matchedEntries: { Registry.SearchEntry } = {}
-		local nextMatchedEntries: { Registry.SearchEntry } = {}
 		local groupboxVisibleCount: { [GuiObject]: number } = {}
 
 		local function setVisibleIfChanged(instance: GuiObject, visible: boolean)
@@ -9823,14 +10441,14 @@ __modules["Containers/Window"] = function()
 		end
 
 		local function updateSearchFilter(rawQuery: string)
-			local query = string.lower((string.gsub(rawQuery, "^%s*(.-)%s*$", "%1")))
+			local preparedQuery = Common.prepareSearchQuery(rawQuery)
+			local query = preparedQuery.normalized
 			if query == lastSearchQuery then
 				return
 			end
 
 			if query == "" then
 				lastSearchQuery = ""
-				table.clear(matchedEntries)
 				for _, entry in Registry.searchEntries do
 					setVisibleIfChanged(entry.rowInstance, not Registry.userHiddenRows[entry.rowInstance])
 					setVisibleIfChanged(entry.groupbox, true)
@@ -9841,17 +10459,11 @@ __modules["Containers/Window"] = function()
 				return
 			end
 
-			-- Exact substring mode (<3 chars) is monotonic, so narrowing matchedEntries is valid only without fuzzy edits.
-			local isPrefixNarrowing = #query < 3
-				and lastSearchQuery ~= ""
-				and string.sub(query, 1, #lastSearchQuery) == lastSearchQuery
-			local sourceEntries: { Registry.SearchEntry } = if isPrefixNarrowing then matchedEntries else Registry.searchEntries
-
 			table.clear(groupboxVisibleCount)
-			table.clear(nextMatchedEntries)
+			local matchCount = 0
 			local firstMatchedTab: any = nil
 
-			for _, entry in sourceEntries do
+			for _, entry in Registry.searchEntries do
 				if groupboxVisibleCount[entry.groupbox] == nil then
 					groupboxVisibleCount[entry.groupbox] = 0
 				end
@@ -9859,10 +10471,10 @@ __modules["Containers/Window"] = function()
 					setVisibleIfChanged(entry.rowInstance, false)
 					continue
 				end
-				local matched = Common.scoreSearchMatch(query, entry.keywords, entry.tokens) ~= nil
+				local matched = Common.matchesPreparedSearch(preparedQuery, entry.keywords, entry.tokens)
 				setVisibleIfChanged(entry.rowInstance, matched)
 				if matched then
-					table.insert(nextMatchedEntries, entry)
+					matchCount += 1
 					groupboxVisibleCount[entry.groupbox] += 1
 					if firstMatchedTab == nil then
 						firstMatchedTab = entry.tab
@@ -9875,10 +10487,9 @@ __modules["Containers/Window"] = function()
 			end
 
 			lastSearchQuery = query
-			matchedEntries, nextMatchedEntries = nextMatchedEntries, matchedEntries
 
 			if searchState.onSearch then
-				task.spawn(searchState.onSearch, query, #matchedEntries)
+				task.spawn(searchState.onSearch, query, matchCount)
 			end
 
 			if searchState.autoSwitchTab and firstMatchedTab and (activeTab == nil or firstMatchedTab ~= activeTab) then
@@ -9994,7 +10605,7 @@ __modules["Containers/Window"] = function()
 				headerParts.searchIconImage.Visible = true
 				headerParts.searchLens.Visible = false
 				headerParts.searchHandle.Visible = false
-			end)
+			end, headerParts.searchIconImage)
 		end
 
 		function windowObject:SetSearchVisible(visible: boolean)
@@ -10117,14 +10728,12 @@ __modules["Containers/Window"] = function()
 			syncChromeMetrics()
 		end
 
-		function windowObject:SetLogoIcon(_iconSource: string?) end
-
 		Icons.resolveAsync(BuiltinBrand.LogoName, function(assetId: string)
 			if sidebarParts.watermarkImage.Parent == nil then
 				return
 			end
 			sidebarParts.watermarkImage.Image = assetId
-		end)
+		end, sidebarParts.watermarkImage)
 		if config.Subtitle ~= nil and config.Subtitle ~= "" then
 			windowObject:SetSubtitle(config.Subtitle)
 		end
@@ -10212,7 +10821,9 @@ __modules["Containers/Window"] = function()
 		end
 
 		local function syncViewportLayout(closePopovers: boolean?)
+			Registry.viewportSize = nil
 			local viewport = Common.getViewportSize(screenGui)
+			Registry.viewportSize = viewport
 			local nextScale = resolveBaseScale(viewport)
 			if nextScale ~= activeBaseScale then
 				activeBaseScale = nextScale
@@ -10284,13 +10895,13 @@ __modules["Containers/Window"] = function()
 				local dragStartY = input.Position.Y
 				local startWidth = currentWindowSize.X
 				local startHeight = currentWindowSize.Y
-				Registry.activeDrag = function(pointerX: number, pointerY: number)
+				Registry.beginDrag(resizeGrip, function(pointerX: number, pointerY: number)
 					applyWindowDimensions(
 						startWidth + (pointerX - dragStartX) / activeBaseScale,
 						startHeight + (pointerY - dragStartY) / activeBaseScale,
 						true
 					)
-				end
+				end)
 			end)
 		end
 
@@ -10333,7 +10944,7 @@ __modules["Containers/Window"] = function()
 				local blur = Registry.blurEffect
 				if not blur or not blur.Parent then
 					blur = Theme.create("BlurEffect", {
-						Name = "DevoidBlur_" .. Services.HttpService:GenerateGUID(false),
+						Name = Services.HttpService:GenerateGUID(false),
 						Size = 0,
 						Enabled = true,
 						Parent = Services.Lighting,
@@ -10375,116 +10986,19 @@ __modules["Containers/Window"] = function()
 			end
 		end
 
-		local showcase = buildShowcaseShell(screenGui, currentWindowSize, sidebarWidth)
-		local flipState = {
-			enabled = config.FlipAnimation ~= false,
-			progress = if windowObject.IsOpen then 1 else 0,
-			startProgress = if windowObject.IsOpen then 1 else 0,
-			targetProgress = if windowObject.IsOpen then 1 else 0,
-		}
-
-		local function applyShowcaseFlipProgress(rawProgress: number)
-			local progress = math.clamp(rawProgress, 0, 1)
-			local windowCenter = calculateWindowCenter(mainFrame, currentWindowSize, activeBaseScale)
-			local renderedWidth = currentWindowSize.X * activeBaseScale
-			local renderedHeight = currentWindowSize.Y * activeBaseScale
-
-			if progress <= SHOWCASE_GROW_SPLIT then
-				local normalizedStep = progress / SHOWCASE_GROW_SPLIT
-				local eased = evaluateSmootherstep(normalizedStep)
-				local scaleFactor = SHOWCASE_MIN_SCALE + ((1 - SHOWCASE_MIN_SCALE) * eased)
-				local cardWidth = math.max(12, math.round(renderedWidth * scaleFactor))
-				local cardHeight = math.max(12, math.round(renderedHeight * scaleFactor))
-				local verticalOffset = math.round(16 * (1 - eased))
-				local edgeAlpha = if normalizedStep < 0.35 then (1 - (normalizedStep / 0.35)) else 0
-
-				showcase.card.Size = UDim2.fromOffset(cardWidth, cardHeight)
-				showcase.card.Position = offsetUDim2(windowCenter, 0, verticalOffset)
-				showcase.frontShell.Visible = false
-				showcase.backFace.Visible = true
-				showcase.card.BackgroundTransparency = edgeAlpha
-				showcase.backFace.BackgroundTransparency = edgeAlpha
-				showcase.cardStroke.Transparency = edgeAlpha
-				showcase.accentTop.BackgroundTransparency = edgeAlpha
-				showcase.glareOverlay.BackgroundTransparency = edgeAlpha
-				showcase.glareGradient.Offset = Vector2.new(-0.9 + (0.6 * eased), 0)
-				showcase.spineHighlight.BackgroundTransparency = 1
-				return
+		local flipTransition = FlipTransition.new(
+			screenGui,
+			mainFrame,
+			sidebarWidth,
+			windowObject.IsOpen,
+			config.FlipAnimation ~= false,
+			function()
+				return currentWindowSize, activeBaseScale
 			end
-
-			local normalizedStep = (progress - SHOWCASE_GROW_SPLIT) / (1 - SHOWCASE_GROW_SPLIT)
-			local eased = evaluateSmootherstep(normalizedStep)
-			local rotationAngle = math.pi * (1 - eased)
-			local cosTheta = math.cos(rotationAngle)
-			local absCosTheta = math.abs(cosTheta)
-			local sinTheta = math.sin(rotationAngle)
-
-			local perspectiveScaleY = 1 + (SHOWCASE_PERSPECTIVE_BOW * sinTheta)
-			local cardWidth = math.max(SHOWCASE_SPINE_WIDTH, math.round(renderedWidth * absCosTheta))
-			local cardHeight = math.max(16, math.round(renderedHeight * perspectiveScaleY))
-
-			showcase.card.Size = UDim2.fromOffset(cardWidth, cardHeight)
-			showcase.card.Position = windowCenter
-			showcase.cardStroke.Transparency = 0
-			showcase.accentTop.BackgroundTransparency = 0
-			showcase.glareOverlay.BackgroundTransparency = 0
-			showcase.glareGradient.Offset = Vector2.new(-0.3 + (1.2 * eased), 0)
-			showcase.spineHighlight.BackgroundTransparency = 1 - (math.pow(sinTheta, 8) * 0.34)
-
-			if cosTheta >= 0 then
-				showcase.backFace.Visible = false
-				showcase.frontShell.Visible = true
-				showcase.card.BackgroundTransparency = Theme.CurrentSurface.WindowTransparency
-				local sidebarRatio = math.clamp(sidebarWidth / math.max(1, currentWindowSize.X), 0.05, 0.45)
-				showcase.shellSidebar.Size = UDim2.fromScale(sidebarRatio, 1)
-				showcase.shellContent.Position = UDim2.fromScale(sidebarRatio, 0)
-				showcase.shellContent.Size = UDim2.fromScale(1 - sidebarRatio, 1)
-			else
-				showcase.frontShell.Visible = false
-				showcase.backFace.Visible = true
-				showcase.card.BackgroundTransparency = 0
-				showcase.backFace.BackgroundTransparency = 0
-			end
-		end
-
-		-- Linear driver updates one continuous [0, 1] curve so mid-flip reversals remain continuous without dual-tween hitches.
-		Registry.trackSignal(showcase.animDrive:GetPropertyChangedSignal("Value"):Connect(function()
-			if Registry.activeTweens[showcase.animDrive] ~= nil and showcase.card.Visible and not Registry.isUnloaded then
-				local driverValue = math.clamp(showcase.animDrive.Value, 0, 1)
-				local interpolated = flipState.startProgress + ((flipState.targetProgress - flipState.startProgress) * driverValue)
-				flipState.progress = interpolated
-				applyShowcaseFlipProgress(interpolated)
-			end
-		end))
-
-		local function tweenShowcaseFlip(targetProgress: number, fullDuration: number, activeNonce: number, onDone: () -> ())
-			Registry.cancelTween(showcase.animDrive)
-			local delta = math.abs(targetProgress - flipState.progress)
-			if delta <= 0.001 then
-				flipState.progress = targetProgress
-				applyShowcaseFlipProgress(targetProgress)
-				if visibilityNonce == activeNonce and not Registry.isUnloaded then
-					onDone()
-				end
-				return
-			end
-
-			flipState.startProgress = flipState.progress
-			flipState.targetProgress = targetProgress
-			showcase.animDrive.Value = 0
-
-			local scaledDuration = math.max(0.10, fullDuration * delta)
-			Overlay.tween(showcase.animDrive, scaledDuration, { Value = 1 }, function()
-				if visibilityNonce == activeNonce and not Registry.isUnloaded then
-					flipState.progress = targetProgress
-					applyShowcaseFlipProgress(targetProgress)
-					onDone()
-				end
-			end, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut)
-		end
+		)
 
 		function windowObject:SetFlipAnimation(enabled: boolean)
-			flipState.enabled = enabled == true
+			flipTransition.setEnabled(enabled)
 		end
 
 		function windowObject:PulseSpecular()
@@ -10496,158 +11010,14 @@ __modules["Containers/Window"] = function()
 			end)
 		end
 
-		local cursorState = {
-			enabled = config.CustomCursor ~= false,
-			active = false,
-			hasSavedMouseIcon = false,
-			savedMouseIconEnabled = true,
-			cachedAccentColor = nil :: Color3?,
-			cachedBgCanvas = nil :: Color3?,
-			cachedOutlineColor = nil :: Color3?,
-			lastMouseX = -1,
-			lastMouseY = -1,
-			fill = nil :: any,
-			outline = nil :: any,
-			connection = nil :: RBXScriptConnection?,
-		}
-
-		local function ensureCursorDrawings(): boolean
-			if cursorState.fill ~= nil and cursorState.outline ~= nil then
-				return true
-			end
-			local fill = Services.createDrawing("Triangle")
-			if fill == nil then
-				return false
-			end
-			local outline = Services.createDrawing("Triangle")
-			if outline == nil then
-				Services.destroyDrawing(fill)
-				return false
-			end
-
-			fill.Thickness = 1
-			fill.Filled = true
-			fill.Transparency = 1
-			fill.ZIndex = 1000
-			fill.Visible = false
-
-			outline.Thickness = 1
-			outline.Filled = false
-			outline.Transparency = 1
-			outline.ZIndex = 1001
-			outline.Visible = false
-
-			cursorState.fill = fill
-			cursorState.outline = outline
-			return true
-		end
-
-		local function updateCursorFrame()
-			if not cursorState.active or Registry.isUnloaded or screenGui.Parent == nil then
-				return
-			end
-			local userInput = Services.UserInputService
-			if userInput.MouseIconEnabled then
-				userInput.MouseIconEnabled = false
-			end
-
-			local fill = cursorState.fill
-			local outline = cursorState.outline
-			local accentColor = Theme.Current.AccentPrimary
-			if cursorState.cachedAccentColor ~= accentColor then
-				cursorState.cachedAccentColor = accentColor
-				fill.Color = accentColor
-			end
-			local bgCanvas = Theme.Current.BgCanvas
-			if cursorState.cachedBgCanvas ~= bgCanvas or cursorState.cachedOutlineColor == nil then
-				cursorState.cachedBgCanvas = bgCanvas
-				local outlineColor = Theme.getColor("BorderOuter")
-				cursorState.cachedOutlineColor = outlineColor
-				outline.Color = outlineColor
-			end
-
-			local mousePos = userInput:GetMouseLocation()
-			local mouseX = mousePos.X
-			local mouseY = mousePos.Y
-			if cursorState.lastMouseX ~= mouseX or cursorState.lastMouseY ~= mouseY or not fill.Visible then
-				cursorState.lastMouseX = mouseX
-				cursorState.lastMouseY = mouseY
-				local pointA = Vector2.new(mouseX, mouseY)
-				local pointB = Vector2.new(mouseX + 16, mouseY + 6)
-				local pointC = Vector2.new(mouseX + 6, mouseY + 16)
-				fill.PointA = pointA
-				fill.PointB = pointB
-				fill.PointC = pointC
-				outline.PointA = pointA
-				outline.PointB = pointB
-				outline.PointC = pointC
-			end
-			if not fill.Visible then
-				fill.Visible = true
-			end
-			if not outline.Visible then
-				outline.Visible = true
-			end
-		end
-
-		local function stopCursorLoop()
-			cursorState.active = false
-			cursorState.lastMouseX = -1
-			cursorState.lastMouseY = -1
-			if cursorState.connection ~= nil then
-				cursorState.connection:Disconnect()
-				cursorState.connection = nil
-			end
-			if cursorState.fill ~= nil then
-				cursorState.fill.Visible = false
-			end
-			if cursorState.outline ~= nil then
-				cursorState.outline.Visible = false
-			end
-		end
-
-		local function syncMouseAndCursor(isOpen: boolean)
-			modalButton.Modal = isOpen
-
-			if not isOpen then
-				stopCursorLoop()
-				if cursorState.hasSavedMouseIcon then
-					Services.UserInputService.MouseIconEnabled = cursorState.savedMouseIconEnabled
-					cursorState.hasSavedMouseIcon = false
-				end
-				return
-			end
-
-			if not cursorState.hasSavedMouseIcon then
-				cursorState.savedMouseIconEnabled = Services.UserInputService.MouseIconEnabled == true
-				cursorState.hasSavedMouseIcon = true
-			end
-
-			if cursorState.enabled and ensureCursorDrawings() then
-				cursorState.active = true
-				if cursorState.connection == nil then
-					cursorState.connection = Services.RunService.RenderStepped:Connect(updateCursorFrame)
-				end
-				updateCursorFrame()
-			else
-				stopCursorLoop()
-				Services.UserInputService.MouseIconEnabled = true
-			end
-		end
-
-		table.insert(Registry.unloadCallbacks, function()
-			syncMouseAndCursor(false)
-			Services.destroyDrawing(cursorState.fill)
-			Services.destroyDrawing(cursorState.outline)
-			cursorState.fill = nil
-			cursorState.outline = nil
-		end)
+		local customCursor = CustomCursor.new(screenGui, config.CustomCursor ~= false)
 
 		function windowObject:SetCustomCursor(enabled: boolean)
-			cursorState.enabled = enabled == true
-			if windowObject.IsOpen then
-				syncMouseAndCursor(true)
-			end
+			customCursor.setEnabled(enabled, windowObject.IsOpen)
+		end
+
+		local function isVisibilityNonceCurrent(nonce: number): boolean
+			return visibilityNonce == nonce
 		end
 
 		function windowObject:SetVisible(visible: boolean)
@@ -10655,21 +11025,20 @@ __modules["Containers/Window"] = function()
 			windowObject.IsOpen = nextOpen
 			visibilityNonce += 1
 			local activeNonce = visibilityNonce
-			Registry.cancelTween(showcase.animDrive)
+			flipTransition.cancel()
 			Hud.syncKeybindVisibility()
 			syncBlurEffect()
-			syncMouseAndCursor(nextOpen)
+			customCursor.sync(nextOpen)
 
 			if nextOpen then
 				if isBackdropDimEnabled then
 					backdrop.Visible = true
 					backdrop.BackgroundTransparency = 1
-					Overlay.tween(backdrop, if flipState.enabled then 0.44 else 0.16, { BackgroundTransparency = 0.78 })
+					Overlay.tween(backdrop, if flipTransition.isEnabled() then 0.44 else 0.16, { BackgroundTransparency = 0.78 })
 				end
 
-				if not flipState.enabled then
-					flipState.progress = 1
-					showcase.card.Visible = false
+				if not flipTransition.isEnabled() then
+					flipTransition.hideImmediate(1)
 					mainFrame.Visible = true
 					windowScale.Scale = 0.96 * activeBaseScale
 					Overlay.tween(windowScale, 0.14, { Scale = activeBaseScale })
@@ -10678,15 +11047,8 @@ __modules["Containers/Window"] = function()
 
 				mainFrame.Visible = false
 				windowScale.Scale = activeBaseScale
-				if not showcase.card.Visible then
-					flipState.progress = 0
-				end
-				applyShowcaseFlipProgress(flipState.progress)
-				showcase.card.Visible = true
-
-				tweenShowcaseFlip(1, SHOWCASE_OPEN_DURATION, activeNonce, function()
+				flipTransition.playOpen(activeNonce, isVisibilityNonceCurrent, function()
 					if windowObject.IsOpen then
-						showcase.card.Visible = false
 						mainFrame.Visible = true
 						windowObject:PulseSpecular()
 					end
@@ -10696,16 +11058,15 @@ __modules["Containers/Window"] = function()
 				Overlay.hideTooltip()
 
 				if backdrop.Visible then
-					Overlay.tween(backdrop, if flipState.enabled then 0.52 else 0.10, { BackgroundTransparency = 1 }, function()
+					Overlay.tween(backdrop, if flipTransition.isEnabled() then 0.52 else 0.10, { BackgroundTransparency = 1 }, function()
 						if visibilityNonce == activeNonce and not windowObject.IsOpen then
 							backdrop.Visible = false
 						end
 					end)
 				end
 
-				if not flipState.enabled then
-					flipState.progress = 0
-					showcase.card.Visible = false
+				if not flipTransition.isEnabled() then
+					flipTransition.hideImmediate(0)
 					Overlay.tween(windowScale, 0.10, { Scale = 0.97 * activeBaseScale }, function()
 						if visibilityNonce == activeNonce and not windowObject.IsOpen then
 							mainFrame.Visible = false
@@ -10715,18 +11076,11 @@ __modules["Containers/Window"] = function()
 					return
 				end
 
-				if mainFrame.Visible then
-					flipState.progress = 1
-				end
+				local wasMainVisible = mainFrame.Visible
 				mainFrame.Visible = false
 				windowScale.Scale = activeBaseScale
-				applyShowcaseFlipProgress(flipState.progress)
-				showcase.card.Visible = true
-
-				tweenShowcaseFlip(0, SHOWCASE_CLOSE_DURATION, activeNonce, function()
-					if not windowObject.IsOpen then
-						showcase.card.Visible = false
-					end
+				flipTransition.playClose(activeNonce, isVisibilityNonceCurrent, wasMainVisible, function()
+					-- Card visibility already reset by FlipTransition.
 				end)
 			end
 		end
@@ -10747,6 +11101,7 @@ __modules["Containers/Loader"] = function()
 	local Theme = __require("Core/Theme")
 	local Icons = __require("Core/Icons")
 	local BuiltinBrand = __require("Core/BuiltinBrand")
+	local Common = __require("Components/Common")
 
 	local Loader = {}
 
@@ -10845,14 +11200,14 @@ __modules["Containers/Loader"] = function()
 	end
 
 	local function createInstance(className: string, props: { [string]: any }, parent: Instance?): any
-		local inst = Instance.new(className) :: any
+		local instance = Instance.new(className) :: any
 		for key, value in props do
-			inst[key] = value
+			instance[key] = value
 		end
 		if parent ~= nil then
-			inst.Parent = parent
+			instance.Parent = parent
 		end
-		return inst
+		return instance
 	end
 
 	local function applyLoaderFont(props: { [string]: any }, customFont: any, defaultEnumFont: Enum.Font)
@@ -10877,16 +11232,6 @@ __modules["Containers/Loader"] = function()
 			then Theme.clampTextSize(baseSize)
 			else defaultSize
 		return math.max(8, math.round(raw * textScale))
-	end
-
-	local function addTextOutline(label: TextLabel, thickness: number?)
-		label.TextStrokeTransparency = 1
-		createInstance("UIStroke", {
-			Name = "TextOutline",
-			Color = PALETTE.VoidBlack,
-			Thickness = thickness or 1,
-			LineJoinMode = Enum.LineJoinMode.Miter,
-		}, label)
 	end
 
 	local function createSunWidthColumn(name: string, anchorPoint: Vector2, position: UDim2, zIndex: number, root: Instance): Frame
@@ -11233,7 +11578,7 @@ __modules["Containers/Loader"] = function()
 		}
 		applyLoaderFont(titleProps, config.TitleFont or config.Font, Enum.Font.GothamBlack)
 		local titleLabel = createInstance("TextLabel", titleProps, headerRow)
-		addTextOutline(titleLabel, 1)
+		Common.applyTextStroke(titleLabel)
 
 		local equalizerTrack = createInstance("Frame", {
 			Name = "EqualizerTrack",
@@ -11278,7 +11623,7 @@ __modules["Containers/Loader"] = function()
 		}
 		applyLoaderFont(percentProps, config.Font, Enum.Font.Code)
 		local percentLabel = createInstance("TextLabel", percentProps, headerRow)
-		addTextOutline(percentLabel, 1)
+		Common.applyTextStroke(percentLabel)
 
 		local progressTrack = createInstance("Frame", {
 			Name = "ProgressTrack",
@@ -11547,22 +11892,27 @@ __modules["Containers/Loader"] = function()
 		}
 	end
 
+	type ActiveLoaderTween = {
+		tween: Tween,
+		connection: RBXScriptConnection,
+	}
+
 	function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHandle
-		local cfg: Types.LoaderConfig = (config or {}) :: Types.LoaderConfig
-		local statusPool: { string } = if cfg.StatusMessages ~= nil and #cfg.StatusMessages > 0
-			then cfg.StatusMessages
+		local loaderConfig: Types.LoaderConfig = (config or {}) :: Types.LoaderConfig
+		local statusPool: { string } = if loaderConfig.StatusMessages ~= nil and #loaderConfig.StatusMessages > 0
+			then loaderConfig.StatusMessages
 			else DEFAULTS.StatusMessages
 
 		local screenGui = createInstance("ScreenGui", {
-			Name = "DevoidLoader_" .. Services.HttpService:GenerateGUID(false),
+			Name = Services.HttpService:GenerateGUID(false),
 			ResetOnSpawn = false,
 			IgnoreGuiInset = true,
 			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 			DisplayOrder = 1000,
 		}) :: ScreenGui
 
-		if cfg.Parent ~= nil then
-			screenGui.Parent = cfg.Parent
+		if loaderConfig.Parent ~= nil then
+			screenGui.Parent = loaderConfig.Parent
 		else
 			Services.mountScreenGui(screenGui)
 		end
@@ -11581,12 +11931,12 @@ __modules["Containers/Loader"] = function()
 
 		local skyRefs = buildBackdropAndSunset(root)
 		local cityRefs = buildSkyline(root)
-		local stageRefs = buildCenterStage(root, cfg)
+		local stageRefs = buildCenterStage(root, loaderConfig)
 		local vhsRefs = buildAtmosphere(root)
 
-		local hasCustomInitialStatus = type(cfg.InitialStatus) == "string" and cfg.InitialStatus ~= ""
-		local statusPrefix = if cfg.StatusPrefix ~= nil then cfg.StatusPrefix else DEFAULTS.StatusPrefix
-		local showCursor = cfg.ShowCursor ~= false
+		local hasCustomInitialStatus = type(loaderConfig.InitialStatus) == "string" and loaderConfig.InitialStatus ~= ""
+		local statusPrefix = if loaderConfig.StatusPrefix ~= nil then loaderConfig.StatusPrefix else DEFAULTS.StatusPrefix
+		local showCursor = loaderConfig.ShowCursor ~= false
 
 		local state = {
 			isDestroyed = false,
@@ -11596,17 +11946,17 @@ __modules["Containers/Loader"] = function()
 			failError = nil :: string?,
 			elapsed = 0,
 			completeHoldElapsed = 0,
-			minDuration = if cfg.MinDuration ~= nil then math.max(0, cfg.MinDuration) else DEFAULTS.MinDuration,
-			holdCompleteDuration = if cfg.HoldCompleteDuration ~= nil then math.max(0, cfg.HoldCompleteDuration) else DEFAULTS.HoldCompleteDuration,
-			exitDuration = if cfg.ExitDuration ~= nil then math.max(0, cfg.ExitDuration) else DEFAULTS.ExitDuration,
-			autoRevealWindow = cfg.AutoRevealWindow ~= false,
+			minDuration = if loaderConfig.MinDuration ~= nil then math.max(0, loaderConfig.MinDuration) else DEFAULTS.MinDuration,
+			holdCompleteDuration = if loaderConfig.HoldCompleteDuration ~= nil then math.max(0, loaderConfig.HoldCompleteDuration) else DEFAULTS.HoldCompleteDuration,
+			exitDuration = if loaderConfig.ExitDuration ~= nil then math.max(0, loaderConfig.ExitDuration) else DEFAULTS.ExitDuration,
+			autoRevealWindow = loaderConfig.AutoRevealWindow ~= false,
 			pendingTasks = 0,
 			isWorkComplete = false,
 			hasManualProgress = false,
 			manualTarget = 0,
 			displayedProgress = 0,
 			hasCustomStatus = hasCustomInitialStatus,
-			currentStatusText = string.upper(if hasCustomInitialStatus then (cfg.InitialStatus :: string) else statusPool[1]),
+			currentStatusText = string.upper(if hasCustomInitialStatus then (loaderConfig.InitialStatus :: string) else statusPool[1]),
 			lastStatusIndex = 1,
 			lastRenderedStatus = "",
 			lastRenderedPercent = -1,
@@ -11615,7 +11965,7 @@ __modules["Containers/Loader"] = function()
 			glitchRemaining = 0,
 			glitchDirection = 1,
 			rngSeed = 1989,
-			activeTweens = {} :: { [Instance]: Tween },
+			activeTweens = {} :: { [Instance]: ActiveLoaderTween },
 			connections = {} :: { RBXScriptConnection },
 			waiters = {} :: { thread },
 			entranceBeat = 0,
@@ -11633,7 +11983,7 @@ __modules["Containers/Loader"] = function()
 			local succeeded = not state.isFailed
 			for _, waiter in snapshot do
 				if coroutine.status(waiter) == "suspended" then
-					coroutine.resume(waiter, succeeded, state.failError)
+					task.spawn(waiter, succeeded, state.failError)
 				end
 			end
 		end
@@ -11644,16 +11994,19 @@ __modules["Containers/Loader"] = function()
 			end
 			state.isDestroyed = true
 
-			for _, conn in state.connections do
-				if conn.Connected then
-					conn:Disconnect()
+			for _, connection in state.connections do
+				if connection.Connected then
+					connection:Disconnect()
 				end
 			end
 			table.clear(state.connections)
 
-			for instance, tween in state.activeTweens do
+			for instance, activeEntry in state.activeTweens do
 				state.activeTweens[instance] = nil
-				pcall(tween.Cancel, tween)
+				if activeEntry.connection.Connected then
+					activeEntry.connection:Disconnect()
+				end
+				pcall(activeEntry.tween.Cancel, activeEntry.tween)
 			end
 
 			if Registry.activeLoader == handle then
@@ -11669,10 +12022,13 @@ __modules["Containers/Loader"] = function()
 			if state.isDestroyed then
 				return
 			end
-			local existingTween = state.activeTweens[instance]
-			if existingTween then
+			local existingEntry = state.activeTweens[instance]
+			if existingEntry then
 				state.activeTweens[instance] = nil
-				pcall(existingTween.Cancel, existingTween)
+				if existingEntry.connection.Connected then
+					existingEntry.connection:Disconnect()
+				end
+				pcall(existingEntry.tween.Cancel, existingEntry.tween)
 			end
 			if durationSeconds <= 0 then
 				local target = instance :: any
@@ -11686,13 +12042,13 @@ __modules["Containers/Loader"] = function()
 			end
 			local info = TweenInfo.new(durationSeconds, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 			local tween = Services.TweenService:Create(instance, info, properties)
-			state.activeTweens[instance] = tween
-			local conn: RBXScriptConnection
-			conn = tween.Completed:Connect(function(playbackState: Enum.PlaybackState?)
-				if conn and conn.Connected then
-					conn:Disconnect()
+			local connection: RBXScriptConnection
+			connection = tween.Completed:Connect(function(playbackState: Enum.PlaybackState?)
+				if connection and connection.Connected then
+					connection:Disconnect()
 				end
-				if state.activeTweens[instance] == tween then
+				local tracked = state.activeTweens[instance]
+				if tracked and tracked.tween == tween then
 					state.activeTweens[instance] = nil
 				end
 				if state.isDestroyed or playbackState == Enum.PlaybackState.Cancelled then
@@ -11702,7 +12058,10 @@ __modules["Containers/Loader"] = function()
 					onComplete()
 				end
 			end)
-			table.insert(state.connections, conn)
+			state.activeTweens[instance] = {
+				tween = tween,
+				connection = connection,
+			}
 			tween:Play()
 		end
 
@@ -11715,8 +12074,8 @@ __modules["Containers/Loader"] = function()
 			handle.IsActive = false
 			cleanupInstancesAndConnections()
 			resumeWaiters()
-			if cfg.OnComplete then
-				pcall(cfg.OnComplete)
+			if loaderConfig.OnComplete then
+				pcall(loaderConfig.OnComplete)
 			end
 		end
 
@@ -11760,9 +12119,9 @@ __modules["Containers/Loader"] = function()
 
 			stageRefs.progressFill.Size = UDim2.fromScale(1, 1)
 			stageRefs.percentLabel.Text = "100%"
-			stageRefs.titleLabel.Text = string.upper(cfg.CompleteTitle or DEFAULTS.CompleteTitle)
+			stageRefs.titleLabel.Text = string.upper(loaderConfig.CompleteTitle or DEFAULTS.CompleteTitle)
 			stageRefs.titleLabel.TextColor3 = PALETTE.ElectricCyan
-			stageRefs.statusLabel.Text = statusPrefix .. string.upper(cfg.CompleteStatus or DEFAULTS.CompleteStatus)
+			stageRefs.statusLabel.Text = statusPrefix .. string.upper(loaderConfig.CompleteStatus or DEFAULTS.CompleteStatus)
 			stageRefs.statusLabel.TextColor3 = PALETTE.ElectricCyan
 
 			stageRefs.logoScale.Scale = 1.04
@@ -11802,7 +12161,7 @@ __modules["Containers/Loader"] = function()
 			end
 		end
 
-		local function updateAtmosphericEffects(dt: number)
+		local function updateAtmosphericEffects(deltaTime: number)
 			local elapsed = state.elapsed
 
 			-- 3-beat staggered entrance choreography: CRT power beam -> wordmark scale/RGB lock-in -> console slide-up.
@@ -11862,15 +12221,15 @@ __modules["Containers/Loader"] = function()
 			vhsRefs.scanlineScroller.Position = UDim2.fromScale(0, scanScrollOffset)
 
 			-- Throttled ~12Hz VHS grain speckle jitter.
-			state.grainAccumulator += dt
+			state.grainAccumulator += deltaTime
 			if state.grainAccumulator >= 0.083 then
 				state.grainAccumulator = 0
 				for index, dot in vhsRefs.grainDots do
 					state.rngSeed = (state.rngSeed * 1103515245 + 12345) % 2147483648
-					local px = (state.rngSeed % 98) / 100
+					local posX = (state.rngSeed % 98) / 100
 					state.rngSeed = (state.rngSeed * 1103515245 + 12345) % 2147483648
-					local py = (state.rngSeed % 98) / 100
-					dot.Position = UDim2.fromScale(px, py)
+					local posY = (state.rngSeed % 98) / 100
+					dot.Position = UDim2.fromScale(posX, posY)
 					dot.BackgroundTransparency = if index % 3 == 0 then 0.82 else 0.90
 				end
 			end
@@ -11890,7 +12249,7 @@ __modules["Containers/Loader"] = function()
 			end
 
 			if state.glitchRemaining > 0 then
-				state.glitchRemaining -= dt
+				state.glitchRemaining -= deltaTime
 				if state.glitchRemaining > 0 then
 					local isPrimaryPhase = state.glitchRemaining > 0.07
 					local slipSign = if isPrimaryPhase then state.glitchDirection else -state.glitchDirection
@@ -11939,20 +12298,16 @@ __modules["Containers/Loader"] = function()
 		end
 
 		local function onRenderStep(rawDelta: number)
-			if state.isDestroyed or state.isCompleted then
+			if state.isDestroyed or state.isCompleted or state.isFailed then
 				return
 			end
-			local dt = math.clamp(rawDelta, 0, 0.1)
-			state.elapsed += dt
+			local deltaTime = math.clamp(rawDelta, 0, 0.1)
+			state.elapsed += deltaTime
 
-			updateAtmosphericEffects(dt)
-
-			if state.isFailed then
-				return
-			end
+			updateAtmosphericEffects(deltaTime)
 
 			if state.isCompleting then
-				state.completeHoldElapsed += dt
+				state.completeHoldElapsed += deltaTime
 				if state.completeHoldElapsed >= state.holdCompleteDuration then
 					-- Guard against multiple calls while fade tween is running.
 					state.holdCompleteDuration = math.huge
@@ -11987,7 +12342,7 @@ __modules["Containers/Loader"] = function()
 				targetProgress = 0.92 * (1 - math.exp(-state.elapsed * 0.55))
 			end
 
-			local lerpFactor = math.min(1, dt * 8)
+			local lerpFactor = math.min(1, deltaTime * 8)
 			state.displayedProgress += (targetProgress - state.displayedProgress) * lerpFactor
 			if not state.isWorkComplete then
 				state.displayedProgress = math.min(0.96, state.displayedProgress)
@@ -12100,15 +12455,15 @@ __modules["Containers/Loader"] = function()
 				stageRefs.logoScale.Scale = 1
 				stageRefs.infoConsole.Visible = true
 				stageRefs.infoConsole.Position = UDim2.fromOffset(0, 0)
-				stageRefs.titleLabel.Text = string.upper(cfg.FaultTitle or DEFAULTS.FaultTitle)
+				stageRefs.titleLabel.Text = string.upper(loaderConfig.FaultTitle or DEFAULTS.FaultTitle)
 				stageRefs.titleLabel.TextColor3 = PALETTE.HotPink
 				stageRefs.statusLabel.Text = statusPrefix .. "ERROR: " .. string.upper(errorMessage)
 				stageRefs.statusLabel.TextColor3 = PALETTE.HotPink
 				stageRefs.dismissButton.Visible = true
 
 				resumeWaiters()
-				if cfg.OnError then
-					pcall(cfg.OnError, errorMessage)
+				if loaderConfig.OnError then
+					pcall(loaderConfig.OnError, errorMessage)
 				end
 			end,
 			Wait = function(_)
@@ -12149,7 +12504,7 @@ __modules["Containers/Loader"] = function()
 		table.insert(state.connections, Services.RunService.RenderStepped:Connect(onRenderStep))
 
 		-- Resolve the supplied DEVOID brand wordmark asynchronously via SUNC getcustomasset.
-		local logoSource = if type(cfg.Logo) == "string" and cfg.Logo ~= "" then cfg.Logo else BuiltinBrand.LogoName
+		local logoSource = if type(loaderConfig.Logo) == "string" and loaderConfig.Logo ~= "" then loaderConfig.Logo else BuiltinBrand.LogoName
 		Icons.resolveAsync(logoSource, function(assetId: string)
 			if state.isDestroyed then
 				return
@@ -12157,10 +12512,10 @@ __modules["Containers/Loader"] = function()
 			stageRefs.logoImage.Image = assetId
 			stageRefs.chromaticCyan.Image = assetId
 			stageRefs.chromaticMagenta.Image = assetId
-		end)
+		end, stageRefs.logoImage)
 
-		if cfg.Task ~= nil then
-			handle:AttachTask(cfg.Task)
+		if loaderConfig.Task ~= nil then
+			handle:AttachTask(loaderConfig.Task)
 		end
 
 		return handle
@@ -12228,28 +12583,6 @@ __modules["Addons/SaveManager"] = function()
 		Delete = "Danger",
 	}
 
-	local function normalizeRelativePath(rawPath: string?): string
-		if type(rawPath) ~= "string" then
-			return ""
-		end
-		local forward = string.gsub(rawPath, "\\", "/")
-		local segments: { string } = {}
-		for _, segment in string.split(forward, "/") do
-			local trimmed = string.gsub(segment, "^%s*(.-)%s*$", "%1")
-			if trimmed == "" or trimmed == "." then
-				continue
-			elseif trimmed == ".." then
-				-- Prevent path traversal outside the executor workspace root.
-				if #segments > 0 then
-					table.remove(segments)
-				end
-			else
-				table.insert(segments, trimmed)
-			end
-		end
-		return table.concat(segments, "/")
-	end
-
 	local function sanitizeAutoloadFileName(rawName: string?): string
 		if type(rawName) ~= "string" then
 			return DEFAULT_AUTOLOAD_FILE
@@ -12276,8 +12609,8 @@ __modules["Addons/SaveManager"] = function()
 	end
 
 	function SaveManager:GetSettingsFolder(): string
-		local rootFolder = normalizeRelativePath(self.Folder)
-		local subFolder = normalizeRelativePath(self.SubFolder)
+		local rootFolder = Services.normalizeRelativePath(self.Folder)
+		local subFolder = Services.normalizeRelativePath(self.SubFolder)
 		if rootFolder ~= "" and subFolder ~= "" then
 			return rootFolder .. "/" .. subFolder
 		end
@@ -12285,12 +12618,12 @@ __modules["Addons/SaveManager"] = function()
 	end
 
 	function SaveManager:SetFolder(folderPath: string)
-		self.Folder = normalizeRelativePath(folderPath)
+		self.Folder = Services.normalizeRelativePath(folderPath)
 		self:BuildFolderTree()
 	end
 
 	function SaveManager:SetSubFolder(subFolderPath: string)
-		self.SubFolder = normalizeRelativePath(subFolderPath)
+		self.SubFolder = Services.normalizeRelativePath(subFolderPath)
 		self:BuildFolderTree()
 	end
 
@@ -12313,10 +12646,10 @@ __modules["Addons/SaveManager"] = function()
 			return
 		end
 		if settings.Folder ~= nil then
-			self.Folder = normalizeRelativePath(settings.Folder)
+			self.Folder = Services.normalizeRelativePath(settings.Folder)
 		end
 		if settings.SubFolder ~= nil then
-			self.SubFolder = normalizeRelativePath(settings.SubFolder)
+			self.SubFolder = Services.normalizeRelativePath(settings.SubFolder)
 		end
 		if settings.AutoloadFile ~= nil then
 			self.AutoloadFile = sanitizeAutoloadFileName(settings.AutoloadFile)
@@ -12818,17 +13151,22 @@ __modules["Addons/ThemeManager"] = function()
 		self.Library = library
 	end
 
+	function ThemeManager:GetThemesFolder(): string
+		local rootFolder = Services.normalizeRelativePath(self.Folder)
+		return if rootFolder ~= "" then (rootFolder .. "/themes") else "themes"
+	end
+
 	function ThemeManager:SetFolder(folderPath: string)
-		self.Folder = folderPath
+		self.Folder = Services.normalizeRelativePath(folderPath)
 		self:BuildFolderTree()
 	end
 
 	function ThemeManager:BuildFolderTree()
-		Services.FileSystem.ensureFolderTree(tostring(self.Folder) .. "/themes")
+		Services.FileSystem.ensureFolderTree(self:GetThemesFolder())
 	end
 
 	function ThemeManager:RefreshThemeList(): { string }
-		return Services.FileSystem.listJsonNames(tostring(self.Folder) .. "/themes")
+		return Services.FileSystem.listJsonNames(self:GetThemesFolder())
 	end
 
 	function ThemeManager:GetPresetNames(): { string }
@@ -12943,7 +13281,7 @@ __modules["Addons/ThemeManager"] = function()
 			return false, "Failed to encode theme JSON"
 		end
 		local writeOk, writeErr = Services.FileSystem.safeWriteFile(
-			string.format("%s/themes/%s.json", self.Folder, cleaned),
+			string.format("%s/%s.json", self:GetThemesFolder(), cleaned),
 			json
 		)
 		if not writeOk then
@@ -12956,7 +13294,7 @@ __modules["Addons/ThemeManager"] = function()
 		if not self.Library or not self.Library.Theme then
 			return false, "ThemeManager has no library attached"
 		end
-		local path = string.format("%s/themes/%s.json", self.Folder, Serializer.sanitizeFileName(themeName))
+		local path = string.format("%s/%s.json", self:GetThemesFolder(), Serializer.sanitizeFileName(themeName))
 		local readOk, raw = Services.FileSystem.safeReadFile(path)
 		if not readOk then
 			return false, if raw == "File not found" then "Theme file not found" else raw
@@ -13005,7 +13343,7 @@ __modules["Addons/ThemeManager"] = function()
 		if cleaned == "" then
 			return false, "No custom theme selected"
 		end
-		local path = string.format("%s/themes/%s.json", self.Folder, cleaned)
+		local path = string.format("%s/%s.json", self:GetThemesFolder(), cleaned)
 		local deletedOk, deleteErr = Services.FileSystem.safeDeleteFile(path)
 		if not deletedOk then
 			return false, if deleteErr == "File not found" then "Theme file not found" else deleteErr
@@ -13252,8 +13590,9 @@ __modules["Init"] = function()
 			return Registry.screenGui
 		end
 
+		Registry.isUnloaded = false
 		local screenGui = Instance.new("ScreenGui")
-		screenGui.Name = "DevoidUI_" .. Services.HttpService:GenerateGUID(false)
+		screenGui.Name = Services.HttpService:GenerateGUID(false)
 		screenGui.ResetOnSpawn = false
 		screenGui.IgnoreGuiInset = true
 		screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -13527,15 +13866,16 @@ __modules["Init"] = function()
 		if Registry.listeningKeyPicker ~= nil and Registry.listeningKeyPicker.cancel then
 			Registry.listeningKeyPicker.cancel()
 		end
-		Registry.activeDrag = nil
-		Registry.onDragEnd = nil
+		Registry.endDrag(nil)
 		Registry.onSearchShortcut = nil
 		Registry.searchShortcutKey = Enum.KeyCode.K
 		Registry.searchShortcutModifier = Enum.KeyCode.LeftControl
 		Registry.listeningKeyPicker = nil
 		Registry.activeTooltipTarget = nil
 		Registry.colorClipboard = nil
-		Services.setGuiParentOverride(nil)
+		Registry.viewportSize = nil
+		Services.reset()
+		Hud.reset()
 		Registry.disconnectAllSignals()
 
 		if Registry.screenGui then
@@ -13578,7 +13918,9 @@ __modules["Init"] = function()
 		table.clear(Registry.surfaceBindings)
 		table.clear(Registry.surfaceTokenIndex)
 		table.clear(Registry.fontBindings)
+		table.clear(Registry.fontRoleIndex)
 		table.clear(Registry.textSizeBindings)
+		table.clear(Registry.textSizeRoleIndex)
 		table.clear(Registry.textLayoutCallbacks)
 		table.clear(Registry.searchEntries)
 		table.clear(Registry.keybindBuckets)
