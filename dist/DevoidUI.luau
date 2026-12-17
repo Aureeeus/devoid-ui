@@ -461,7 +461,6 @@ __modules["Core/Registry"] = function()
 		lowercaseText = true,
 		backdropDim = true,
 		isUnloaded = false,
-		keybindStyle = "Tactical" :: string,
 		notificationPosition = "TopLeft" :: string,
 		maxNotifications = 15,
 		activeToastQueue = {} :: { [number]: ToastEntry },
@@ -1630,6 +1629,8 @@ __modules["Components/Common"] = function()
 
 	local Common = {}
 
+	Common.HEADER_RULE_THICKNESS = 2
+
 	local CONTROL_DEPTH_COLOR_SEQUENCE = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
 		ColorSequenceKeypoint.new(1, Color3.fromRGB(212, 212, 212)),
@@ -1757,18 +1758,85 @@ __modules["Components/Common"] = function()
 	end
 
 	-- Renders crisp 1px inner Frame borders strictly inside parent bounds so containers avoid UIStroke outward bleed and scale blur.
+	function Common.addInnerBorders(parent: Frame, topOffset: number, edgeInset: number, zIndex: number)
+		local verticalHeightOffset = -(topOffset + edgeInset)
+		addBorderEdge(parent, "InnerBorderLeft", UDim2.fromOffset(edgeInset, topOffset), UDim2.new(0, 1, 1, verticalHeightOffset), nil, "BorderStrong", zIndex)
+		addBorderEdge(parent, "InnerBorderRight", UDim2.new(1, -edgeInset, 0, topOffset), UDim2.new(0, 1, 1, verticalHeightOffset), Vector2.new(1, 0), "BorderStrong", zIndex)
+		addBorderEdge(parent, "InnerBorderBottom", UDim2.new(0, edgeInset, 1, -edgeInset), UDim2.new(1, -(edgeInset * 2), 0, 1), Vector2.new(0, 1), "BorderStrong", zIndex)
+	end
+
 	function Common.addContainerBorders(parent: Frame, zIndex: number, includeTopOuter: boolean?)
 		addBorderEdge(parent, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), nil, "BorderOuter", zIndex)
 		addBorderEdge(parent, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, 1, 1, 0), Vector2.new(1, 0), "BorderOuter", zIndex)
 		addBorderEdge(parent, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, 1), Vector2.new(0, 1), "BorderOuter", zIndex)
-		local innerTopOffset = if includeTopOuter then 2 else 1
-		local innerHeightOffset = if includeTopOuter then -3 else -2
 		if includeTopOuter then
 			addBorderEdge(parent, "OuterBorderTop", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), nil, "BorderOuter", zIndex)
 		end
-		addBorderEdge(parent, "InnerBorderLeft", UDim2.fromOffset(1, innerTopOffset), UDim2.new(0, 1, 1, innerHeightOffset), nil, "BorderStrong", zIndex)
-		addBorderEdge(parent, "InnerBorderRight", UDim2.new(1, -1, 0, innerTopOffset), UDim2.new(0, 1, 1, innerHeightOffset), Vector2.new(1, 0), "BorderStrong", zIndex)
-		addBorderEdge(parent, "InnerBorderBottom", UDim2.new(0, 1, 1, -1), UDim2.new(1, -2, 0, 1), Vector2.new(0, 1), "BorderStrong", zIndex)
+		local innerTopOffset = if includeTopOuter then 1 + Common.HEADER_RULE_THICKNESS else 1
+		Common.addInnerBorders(parent, innerTopOffset, 1, zIndex)
+	end
+
+	function Common.addAccentRule(
+		parent: Instance,
+		name: string,
+		position: UDim2?,
+		size: UDim2,
+		zIndex: number,
+		layoutOrder: number?
+	): Frame
+		local properties: { [string]: any } = {
+			Name = name,
+			Size = size,
+			BorderSizePixel = 0,
+			ZIndex = zIndex,
+			Parent = parent,
+		}
+		if position then
+			properties.Position = position
+		end
+		if layoutOrder then
+			properties.LayoutOrder = layoutOrder
+		end
+		return Theme.create("Frame", properties, {
+			BackgroundColor3 = "AccentPrimary",
+		}) :: Frame
+	end
+
+	function Common.createBoxContainer(
+		parent: GuiObject,
+		name: string,
+		layoutOrder: number,
+		clipsDescendants: boolean,
+		includeTopOuter: boolean,
+		borderZIndex: number
+	): (Frame, UIPadding, Frame)
+		local boxOuter = Theme.create("Frame", {
+			Name = name,
+			LayoutOrder = layoutOrder,
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Base + 1,
+			Parent = parent,
+		}) :: Frame
+		local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
+
+		local boxInner = Theme.create("Frame", {
+			Name = "BoxInner",
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BorderSizePixel = 0,
+			ClipsDescendants = clipsDescendants,
+			ZIndex = Registry.zLayers.Base + 1,
+			Parent = boxOuter,
+		}, {
+			BackgroundColor3 = "BgSurface",
+		}) :: Frame
+		Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
+		Common.addContainerBorders(boxInner, borderZIndex, includeTopOuter)
+
+		return boxOuter, boxPadding, boxInner
 	end
 
 	function Common.addPadding(parent: Instance, top: number, right: number, bottom: number, left: number): UIPadding
@@ -1997,6 +2065,38 @@ __modules["Components/Common"] = function()
 		LeftStubWidth: number?,
 	}
 
+	local function createHeaderTitleLabel(
+		parent: Frame,
+		titleText: string,
+		textSize: number,
+		titleHeight: number,
+		bold: boolean?,
+		zIndex: number,
+		extraProps: { [string]: any }
+	): TextLabel
+		local fontRole = if bold then "PrimaryBold" else "PrimaryMedium"
+		local props: { [string]: any } = {
+			Name = "HeaderTitle",
+			Size = UDim2.fromOffset(0, titleHeight),
+			AutomaticSize = Enum.AutomaticSize.X,
+			BorderSizePixel = 0,
+			BackgroundTransparency = 1,
+			Text = Common.formatText(titleText),
+			TextSize = textSize,
+			FontFace = if bold then Theme.Fonts.PrimaryBold else Theme.Fonts.PrimaryMedium,
+			ZIndex = zIndex,
+			Parent = parent,
+		}
+		for key, value in extraProps do
+			props[key] = value
+		end
+		local titleLabel = Theme.create("TextLabel", props, {
+			TextColor3 = "TextPrimary",
+		}, fontRole) :: TextLabel
+		Common.applyTextStroke(titleLabel)
+		return titleLabel
+	end
+
 	function Common.createHeaderRule(
 		parent: GuiObject,
 		titleText: string,
@@ -2008,17 +2108,18 @@ __modules["Components/Common"] = function()
 		local headerHeight = headerOptions.Height or 20
 		local titleHeight = headerOptions.TitleHeight or 16
 		local textSize = headerOptions.TextSize or 11
-		local fontFace = if headerOptions.Bold then Theme.Fonts.PrimaryBold else Theme.Fonts.PrimaryMedium
+		local ruleThickness = Common.HEADER_RULE_THICKNESS
 		local isLeft = headerOptions.Align == "Left"
 
 		if isLeft then
 			local leftStubWidth = headerOptions.LeftStubWidth or 22
 			local gap = 5
 			local titleX = leftStubWidth + gap
+			local initialRuleY = math.floor(headerHeight / 2)
 
 			local header = Theme.create("Frame", {
 				Name = "Header",
-				Position = UDim2.fromOffset(0, -math.floor(headerHeight / 2)),
+				Position = UDim2.fromOffset(0, -initialRuleY),
 				Size = UDim2.new(1, 0, 0, headerHeight),
 				BackgroundTransparency = 1,
 				ClipsDescendants = false,
@@ -2026,57 +2127,33 @@ __modules["Components/Common"] = function()
 				Parent = parent,
 			}) :: Frame
 
-			Theme.create("Frame", {
-				Name = "HeaderRule",
-				AnchorPoint = Vector2.new(0, 0.5),
-				Position = UDim2.new(0, 0, 0.5, 0),
-				Size = UDim2.fromOffset(leftStubWidth, 1),
-				BorderSizePixel = 0,
-				ZIndex = zBase,
-				Parent = header,
-			}, {
-				BackgroundColor3 = "AccentPrimary",
-			})
+			local leftRule = Common.addAccentRule(
+				header,
+				"HeaderRule",
+				UDim2.fromOffset(0, initialRuleY),
+				UDim2.fromOffset(leftStubWidth, ruleThickness),
+				zBase
+			)
 
-			local titleLabel = Theme.create("TextLabel", {
-				Name = "HeaderTitle",
+			local titleLabel = createHeaderTitleLabel(header, titleText, textSize, titleHeight, headerOptions.Bold, zBase + 1, {
 				AnchorPoint = Vector2.new(0, 0.5),
 				Position = UDim2.new(0, titleX, 0.5, 0),
-				Size = UDim2.fromOffset(0, titleHeight),
-				AutomaticSize = Enum.AutomaticSize.X,
-				BorderSizePixel = 0,
-				BackgroundTransparency = 1,
-				Text = Common.formatText(titleText),
-				TextSize = textSize,
-				FontFace = fontFace,
 				TextXAlignment = Enum.TextXAlignment.Left,
-				ZIndex = zBase + 1,
-				Parent = header,
-			}, {
-				TextColor3 = "TextPrimary",
-			}, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium") :: TextLabel
-			Common.applyTextStroke(titleLabel)
+			})
 
-			local rightRule = Theme.create("Frame", {
-				Name = "HeaderRuleRight",
-				AnchorPoint = Vector2.new(0, 0.5),
-				BorderSizePixel = 0,
-				ZIndex = zBase,
-				Parent = header,
-			}, {
-				BackgroundColor3 = "AccentPrimary",
-			}) :: Frame
+			local rightRule = Common.addAccentRule(header, "HeaderRuleRight", nil, UDim2.new(0, 0, 0, ruleThickness), zBase)
 
 			-- Prefer tight TextBounds.X when rendered so left and right rule gaps stay symmetric at 5px.
 			local lastRightStart = -1
-			local function applyRightStart(titleWidth: number)
+			local currentRuleY = initialRuleY
+			local function applyRightStart(titleWidth: number, forcePosition: boolean?)
 				local rightStart = titleX + math.ceil(titleWidth) + gap
-				if rightStart == lastRightStart then
+				if not forcePosition and rightStart == lastRightStart then
 					return
 				end
 				lastRightStart = rightStart
-				rightRule.Position = UDim2.new(0, rightStart, 0.5, 0)
-				rightRule.Size = UDim2.new(1, -rightStart, 0, 1)
+				rightRule.Position = UDim2.fromOffset(rightStart, currentRuleY)
+				rightRule.Size = UDim2.new(1, -rightStart, 0, ruleThickness)
 			end
 
 			local function resolveRenderedTitleWidth(): number
@@ -2091,20 +2168,23 @@ __modules["Components/Common"] = function()
 			end
 
 			local function syncRightRuleBounds()
-				applyRightStart(resolveRenderedTitleWidth())
+				applyRightStart(resolveRenderedTitleWidth(), false)
 			end
 
 			local lastLeftHeaderHeight = -1
 			local function syncLeftHeaderLayout()
 				local nextTitleHeight = Common.computeLineHeight(titleLabel.TextSize, 4, titleHeight)
 				local nextHeaderHeight = math.max(headerHeight, nextTitleHeight)
-				if nextHeaderHeight ~= lastLeftHeaderHeight then
+				local headerChanged = nextHeaderHeight ~= lastLeftHeaderHeight
+				if headerChanged then
 					lastLeftHeaderHeight = nextHeaderHeight
-					header.Position = UDim2.fromOffset(0, -math.floor(nextHeaderHeight / 2))
+					currentRuleY = math.floor(nextHeaderHeight / 2)
+					header.Position = UDim2.fromOffset(0, -currentRuleY)
 					header.Size = UDim2.new(1, 0, 0, nextHeaderHeight)
+					leftRule.Position = UDim2.fromOffset(0, currentRuleY)
 					titleLabel.Size = UDim2.fromOffset(0, nextTitleHeight)
 				end
-				syncRightRuleBounds()
+				applyRightStart(resolveRenderedTitleWidth(), headerChanged)
 			end
 
 			syncLeftHeaderLayout()
@@ -2131,61 +2211,24 @@ __modules["Components/Common"] = function()
 		rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 
 		-- Split the accent rule into flanking flex wings so transparent surfaces never show double-alpha boxes or line bleed.
-		local leftRule = Theme.create("Frame", {
-			Name = "HeaderRule",
-			LayoutOrder = 1,
-			Size = UDim2.new(0, 0, 0, 1),
-			BorderSizePixel = 0,
-			ZIndex = zBase,
-			Parent = header,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
-		}) :: Frame
-		Theme.create("UIFlexItem", {
-			FlexMode = Enum.UIFlexMode.Fill,
-			Parent = leftRule,
-		})
-		Theme.create("UIGradient", {
-			Transparency = HEADER_LEFT_RULE_TRANSPARENCY,
-			Parent = leftRule,
-		})
+		local function addWingRule(name: string, layoutOrder: number, transparency: NumberSequence)
+			local wing = Common.addAccentRule(header, name, nil, UDim2.new(0, 0, 0, ruleThickness), zBase, layoutOrder)
+			Theme.create("UIFlexItem", {
+				FlexMode = Enum.UIFlexMode.Fill,
+				Parent = wing,
+			})
+			Theme.create("UIGradient", {
+				Transparency = transparency,
+				Parent = wing,
+			})
+		end
 
-		local titleLabel = Theme.create("TextLabel", {
-			Name = "HeaderTitle",
+		addWingRule("HeaderRule", 1, HEADER_LEFT_RULE_TRANSPARENCY)
+		local titleLabel = createHeaderTitleLabel(header, titleText, textSize, titleHeight, headerOptions.Bold, zBase + 1, {
 			LayoutOrder = 2,
-			Size = UDim2.fromOffset(0, titleHeight),
-			AutomaticSize = Enum.AutomaticSize.X,
-			BorderSizePixel = 0,
-			BackgroundTransparency = 1,
-			Text = Common.formatText(titleText),
-			TextSize = textSize,
-			FontFace = fontFace,
 			TextXAlignment = Enum.TextXAlignment.Center,
-			ZIndex = zBase + 1,
-			Parent = header,
-		}, {
-			TextColor3 = "TextPrimary",
-		}, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium") :: TextLabel
-		Common.applyTextStroke(titleLabel)
-
-		local rightRule = Theme.create("Frame", {
-			Name = "HeaderRuleRight",
-			LayoutOrder = 3,
-			Size = UDim2.new(0, 0, 0, 1),
-			BorderSizePixel = 0,
-			ZIndex = zBase,
-			Parent = header,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
-		}) :: Frame
-		Theme.create("UIFlexItem", {
-			FlexMode = Enum.UIFlexMode.Fill,
-			Parent = rightRule,
 		})
-		Theme.create("UIGradient", {
-			Transparency = HEADER_RIGHT_RULE_TRANSPARENCY,
-			Parent = rightRule,
-		})
+		addWingRule("HeaderRuleRight", 3, HEADER_RIGHT_RULE_TRANSPARENCY)
 
 		local lastCenterHeaderHeight = -1
 		local function syncCenterHeaderLayout()
@@ -4022,20 +4065,14 @@ __modules["Containers/Hud"] = function()
 		_watermarkRawText = "devoid",
 		_watermarkWidth = nil :: number?,
 		_watermarkTextAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
-		_keybindOuterStroke = nil :: UIStroke?,
-		_keybindInner = nil :: Frame?,
-		_ghostRail = nil :: Frame?,
-		_tacticalHeader = nil :: Frame?,
+		_keybindHeader = nil :: Frame?,
 		_keybindHeaderRule = nil :: Frame?,
-		_tacticalHeaderTitle = nil :: TextLabel?,
-		_ghostHeader = nil :: Frame?,
-		_ghostHeaderLabel = nil :: TextLabel?,
+		_keybindHeaderTitle = nil :: TextLabel?,
 		_keybindBody = nil :: Frame?,
 		_emptyLabel = nil :: TextLabel?,
 		_keybindDraggable = true,
 		_keybindLowercase = true,
 		_keybindRawTitle = "keybinds",
-		_keybindShowTopLine = true,
 		_keybindShowMode = true,
 		_keybindAccentColor = nil :: Color3?,
 		_keybindTextSize = nil :: number?,
@@ -4139,35 +4176,13 @@ __modules["Containers/Hud"] = function()
 	end
 
 	local function refreshKeybindHeaderTitle()
-		local formatted = formatKeybindTitle(Hud._keybindRawTitle)
-		if Hud._ghostHeaderLabel then
-			Hud._ghostHeaderLabel.Text = formatted
-		end
-		if not Hud._tacticalHeaderTitle then
+		if not Hud._keybindHeaderTitle then
 			return
 		end
-		if Registry.keybindStyle == "Counter" and Hud._activeCount > 0 then
-			Hud._tacticalHeaderTitle.Text = string.format("%s · %d", formatted, Hud._activeCount)
-		else
-			Hud._tacticalHeaderTitle.Text = formatted
-		end
-	end
-
-	local function formatGhostBindText(keyName: string, modeName: string): string
-		if Hud._keybindShowMode then
-			return string.format("[%s] %s", keyName, modeName)
-		end
-		return "[" .. keyName .. "]"
+		Hud._keybindHeaderTitle.Text = formatKeybindTitle(Hud._keybindRawTitle)
 	end
 
 	local syncKeybindColumnWidths: (forceRefresh: boolean?) -> ()
-
-	local function resolveGhostBindTextSize(): number?
-		if Hud._keybindKeycapTextSize ~= nil and Hud._keybindModeTextSize ~= nil then
-			return math.max(Hud._keybindKeycapTextSize, Hud._keybindModeTextSize)
-		end
-		return Hud._keybindKeycapTextSize or Hud._keybindModeTextSize
-	end
 
 	local function measureMonoTokenWidth(label: TextLabel, text: string, fontRole: string?): number
 		if text == "" then
@@ -4203,17 +4218,13 @@ __modules["Containers/Hud"] = function()
 	end
 
 	local function applyRowStyle(entry: any)
-		local isGhost = Registry.keybindStyle == "Ghost"
 		local showMode = Hud._keybindShowMode
 		local rowTextSize = math.max(
 			entry.nameLabel.TextSize,
 			entry.keycapLabel.TextSize,
-			entry.modeLabel.TextSize,
-			entry.ghostBindLabel.TextSize
+			entry.modeLabel.TextSize
 		)
-		local rowHeight = if isGhost
-			then Common.computeLineHeight(rowTextSize, 3, 15)
-			else Common.computeLineHeight(rowTextSize, 6, 18)
+		local rowHeight = Common.computeLineHeight(rowTextSize, 6, 18)
 
 		local modeWidth = if showMode then Hud._modeColumnWidth else 0
 		local keycapWidth = Hud._keycapColumnWidth
@@ -4223,7 +4234,6 @@ __modules["Containers/Hud"] = function()
 		entry.row.Size = UDim2.new(1, 0, 0, rowHeight)
 		entry.row.BackgroundTransparency = 1
 		entry.rightMeta.Size = UDim2.fromOffset(rightMetaWidth, math.max(16, rowHeight - 2))
-		entry.rightMeta.Visible = not isGhost
 
 		local keycapHeight = Common.computeLineHeight(entry.keycapLabel.TextSize, 4, 14)
 		entry.keycapLabel.Position = UDim2.new(1, if showMode and modeWidth > 0 then -(modeWidth + 8) else 0, 0.5, 0)
@@ -4232,24 +4242,10 @@ __modules["Containers/Hud"] = function()
 		local modeHeight = Common.computeLineHeight(entry.modeLabel.TextSize, 4, 14)
 		entry.modeLabel.Position = UDim2.new(1, 0, 0.5, 0)
 		entry.modeLabel.Size = UDim2.fromOffset(modeWidth, modeHeight)
-		entry.modeLabel.Visible = (not isGhost) and showMode
-
-		entry.ghostBindLabel.Visible = isGhost
-		if entry.lastKeyName ~= "" then
-			entry.ghostBindLabel.Text = formatGhostBindText(entry.lastKeyName, entry.lastModeName)
-		end
-
-		local ghostWidth = if showMode then 82 else 42
-		if isGhost and (entry.ghostBindLabel.TextSize > 10 or Hud._keybindKeycapFontRole ~= nil) then
-			local measuredGhost = measureMonoTokenWidth(entry.ghostBindLabel, entry.ghostBindLabel.Text, Hud._keybindKeycapFontRole)
-			ghostWidth = math.max(ghostWidth, measuredGhost + 4)
-		end
-		entry.ghostBindLabel.Size = UDim2.new(0, ghostWidth, 1, 0)
+		entry.modeLabel.Visible = showMode
 
 		entry.nameLabel.Position = UDim2.fromOffset(0, 0)
-		entry.nameLabel.Size = if isGhost
-			then UDim2.new(1, -(ghostWidth + 4), 1, 0)
-			else UDim2.new(1, -math.max(60, rightMetaWidth + 8), 1, 0)
+		entry.nameLabel.Size = UDim2.new(1, -math.max(60, rightMetaWidth + 8), 1, 0)
 	end
 
 	local function refreshAllRowStyles()
@@ -4299,12 +4295,10 @@ __modules["Containers/Hud"] = function()
 			applyOptionalColor(entry.nameLabel, "TextColor3", customColor, "AccentPrimary")
 			applyOptionalColor(entry.keycapLabel, "TextColor3", customColor, "AccentPrimary")
 			Theme.register(entry.modeLabel, { TextColor3 = "TextSecondary" })
-			applyOptionalColor(entry.ghostBindLabel, "TextColor3", customColor, "AccentHover")
 		else
 			Theme.register(entry.nameLabel, { TextColor3 = "TextMuted" })
 			Theme.register(entry.keycapLabel, { TextColor3 = "TextMuted" })
 			Theme.register(entry.modeLabel, { TextColor3 = "TextMuted" })
-			Theme.register(entry.ghostBindLabel, { TextColor3 = "TextMuted" })
 		end
 	end
 
@@ -4313,80 +4307,32 @@ __modules["Containers/Hud"] = function()
 		if Hud._keybindHeaderRule then
 			applyOptionalColor(Hud._keybindHeaderRule, "BackgroundColor3", customColor, "AccentPrimary")
 		end
-		if Hud._ghostRail then
-			applyOptionalColor(Hud._ghostRail, "BackgroundColor3", customColor, "AccentPrimary")
-		end
 		for _, entry in Registry.keybindHudEntries do
 			applyRowActiveColors(entry)
 		end
 	end
 
-	function Hud.applyKeybindStyle()
-		local keybindOuter = Registry.keybindFrame
-		local keybindInner = Hud._keybindInner
-		if not keybindOuter or not keybindInner then
+	function Hud.applyKeybindHeaderLayout()
+		if not Registry.keybindFrame then
 			return
 		end
 
-		local isGhost = Registry.keybindStyle == "Ghost"
-		if Hud._keybindOuterStroke then
-			Hud._keybindOuterStroke.Enabled = not isGhost
+		local ruleThickness = Common.HEADER_RULE_THICKNESS
+		local titleSize = if Hud._keybindHeaderTitle then Hud._keybindHeaderTitle.TextSize else 10
+		local headerHeight = Common.computeLineHeight(titleSize, 10, 20)
+		if Hud._keybindHeader then
+			Hud._keybindHeader.Size = UDim2.new(1, 0, 0, headerHeight)
 		end
-		if isGhost then
-			Theme.unbindSurface(keybindInner)
-			keybindInner.BorderSizePixel = 0
-			keybindInner.BackgroundTransparency = 0.28
-			Theme.register(keybindInner, {
-				BackgroundColor3 = "BgCanvas",
-				BorderColor3 = "BorderStrong",
-			})
-		else
-			keybindInner.BorderSizePixel = 1
-			Theme.register(keybindInner, {
-				BackgroundColor3 = "BgSurface",
-				BorderColor3 = "BorderStrong",
-			})
-			Theme.registerSurface(keybindInner, { BackgroundTransparency = "SurfaceTransparency" })
-		end
-
-		if Hud._ghostRail then
-			Hud._ghostRail.Visible = isGhost
-		end
-		local showTopLine = Hud._keybindShowTopLine
-		local tacticalTitleSize = if Hud._tacticalHeaderTitle then Hud._tacticalHeaderTitle.TextSize else 10
-		local tacticalHeaderHeight = Common.computeLineHeight(
-			tacticalTitleSize,
-			if showTopLine then 10 else 8,
-			if showTopLine then 20 else 18
-		)
-		local ghostTitleSize = if Hud._ghostHeaderLabel then Hud._ghostHeaderLabel.TextSize else 9
-		local ghostHeaderHeight = Common.computeLineHeight(ghostTitleSize, 7, 16)
-		if Hud._tacticalHeader then
-			Hud._tacticalHeader.Visible = not isGhost
-			Hud._tacticalHeader.Size = UDim2.new(1, 0, 0, tacticalHeaderHeight)
-		end
-		if Hud._keybindHeaderRule then
-			Hud._keybindHeaderRule.Visible = showTopLine
-		end
-		local headerAlignment = Hud._keybindHeaderAlignment
-		if Hud._tacticalHeaderTitle then
-			Hud._tacticalHeaderTitle.TextXAlignment = headerAlignment
-			Hud._tacticalHeaderTitle.Position = UDim2.fromOffset(8, if showTopLine then 2 else 0)
-			Hud._tacticalHeaderTitle.Size = UDim2.new(1, -16, 0, tacticalHeaderHeight - (if showTopLine then 3 else 1))
-		end
-		if Hud._ghostHeader then
-			Hud._ghostHeader.Visible = isGhost
-			Hud._ghostHeader.Size = UDim2.new(1, 0, 0, ghostHeaderHeight)
-		end
-		if Hud._ghostHeaderLabel then
-			Hud._ghostHeaderLabel.TextXAlignment = headerAlignment
+		if Hud._keybindHeaderTitle then
+			Hud._keybindHeaderTitle.TextXAlignment = Hud._keybindHeaderAlignment
+			Hud._keybindHeaderTitle.Position = UDim2.fromOffset(8, ruleThickness)
+			Hud._keybindHeaderTitle.Size = UDim2.new(1, -16, 0, headerHeight - (ruleThickness + 1))
 		end
 		if Hud._keybindBody then
-			Hud._keybindBody.Position = UDim2.fromOffset(0, if isGhost then ghostHeaderHeight else (tacticalHeaderHeight + 1))
+			Hud._keybindBody.Position = UDim2.fromOffset(0, headerHeight + 1)
 		end
 
 		refreshKeybindHeaderTitle()
-		refreshAllRowStyles()
 	end
 
 	function Hud.syncKeybindVisibility()
@@ -4413,20 +4359,14 @@ __modules["Containers/Hud"] = function()
 		Hud._watermarkRawText = "devoid"
 		Hud._watermarkWidth = nil
 		Hud._watermarkTextAlignment = Enum.TextXAlignment.Left
-		Hud._keybindOuterStroke = nil
-		Hud._keybindInner = nil
-		Hud._ghostRail = nil
-		Hud._tacticalHeader = nil
+		Hud._keybindHeader = nil
 		Hud._keybindHeaderRule = nil
-		Hud._tacticalHeaderTitle = nil
-		Hud._ghostHeader = nil
-		Hud._ghostHeaderLabel = nil
+		Hud._keybindHeaderTitle = nil
 		Hud._keybindBody = nil
 		Hud._emptyLabel = nil
 		Hud._keybindDraggable = true
 		Hud._keybindLowercase = Registry.lowercaseText
 		Hud._keybindRawTitle = "keybinds"
-		Hud._keybindShowTopLine = true
 		Hud._keybindShowMode = true
 		Hud._keybindAccentColor = nil
 		Hud._keybindTextSize = nil
@@ -4520,72 +4460,78 @@ __modules["Containers/Hud"] = function()
 			return Hud._watermarkDraggable
 		end)
 
-		-- KeybindList: darker BgCanvas header chrome (10px Mono TextMuted) over BgSurface body (12px Primary active rows).
-		local keybindOuter, keybindInner, keybindOuterStroke = Common.createSurfaceBox(
-			hudLayer,
-			UDim2.fromOffset(210, 0),
-			UDim2.new(0, 12, 0.40, 0),
-			"BgSurface",
-			Registry.zLayers.Hud
-		)
-		keybindOuter.Name = "KeybindList"
-		keybindOuter.AutomaticSize = Enum.AutomaticSize.Y
-		keybindOuter.Visible = false
-		keybindInner.Size = UDim2.fromScale(1, 0)
-		keybindInner.AutomaticSize = Enum.AutomaticSize.Y
-		keybindInner.ClipsDescendants = true
-
-		local ghostRail = Theme.create("Frame", {
-			Name = "GhostRail",
-			Size = UDim2.new(0, 1, 1, 0),
+		-- KeybindList: borderless inner frame with explicit 3-sided BorderStrong edges starting at Y = 2
+		-- so BorderMode.Inset never clips or covers the top 2px HeaderRule.
+		local keybindOuter = Theme.create("Frame", {
+			Name = "KeybindList",
+			Position = UDim2.new(0, 12, 0.40, 0),
+			Size = UDim2.fromOffset(210, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Visible = false,
-			ZIndex = Registry.zLayers.Hud + 3,
-			Parent = keybindInner,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
+			ZIndex = Registry.zLayers.Hud,
+			Parent = hudLayer,
 		}) :: Frame
 
-		local tacticalHeader = Theme.create("Frame", {
+		local keybindOuterStroke = Theme.create("UIStroke", {
+			Thickness = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			Parent = keybindOuter,
+		}, {
+			Color = "BorderOuter",
+		}) :: UIStroke
+
+		local keybindInner = Theme.create("Frame", {
+			Name = "KeybindInner",
+			Size = UDim2.fromScale(1, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BorderSizePixel = 0,
+			ClipsDescendants = true,
+			ZIndex = Registry.zLayers.Hud + 1,
+			Parent = keybindOuter,
+		}, {
+			BackgroundColor3 = "BgSurface",
+		}) :: Frame
+		Theme.registerSurface(keybindInner, { BackgroundTransparency = "SurfaceTransparency" })
+
+		local ruleThickness = Common.HEADER_RULE_THICKNESS
+		Common.addInnerBorders(keybindInner, ruleThickness, 0, Registry.zLayers.Hud + 4)
+
+		local keybindHeader = Theme.create("Frame", {
 			Name = "Header",
 			Position = UDim2.fromOffset(0, 0),
-			Size = UDim2.new(1, 0, 0, 20),
+			Size = UDim2.new(1, 0, 0, 0),
 			BorderSizePixel = 0,
 			ZIndex = Registry.zLayers.Hud + 2,
 			Parent = keybindInner,
 		}, {
 			BackgroundColor3 = "BgCanvas",
 		}) :: Frame
-		Theme.registerSurface(tacticalHeader, { BackgroundTransparency = "SurfaceTransparency" })
+		Theme.registerSurface(keybindHeader, { BackgroundTransparency = "SurfaceTransparency" })
 
-		local keybindHeaderRule = Theme.create("Frame", {
-			Name = "HeaderRule",
-			Position = UDim2.fromOffset(0, 0),
-			Size = UDim2.new(1, 0, 0, 2),
-			BorderSizePixel = 0,
-			BackgroundTransparency = 0,
-			ZIndex = Registry.zLayers.Hud + 3,
-			Parent = tacticalHeader,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
-		}) :: Frame
+		local keybindHeaderRule = Common.addAccentRule(
+			keybindHeader,
+			"HeaderRule",
+			UDim2.fromOffset(0, 0),
+			UDim2.new(1, 0, 0, ruleThickness),
+			Registry.zLayers.Hud + 3
+		)
 
-		local tacticalTitle = Theme.create("TextLabel", {
+		local keybindHeaderTitle = Theme.create("TextLabel", {
 			Name = "HeaderTitle",
-			Position = UDim2.fromOffset(8, 2),
-			Size = UDim2.new(1, -16, 0, 17),
 			BackgroundTransparency = 1,
 			Text = "keybinds",
 			TextSize = 10,
 			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = Registry.zLayers.Hud + 3,
-			Parent = tacticalHeader,
+			Parent = keybindHeader,
 		}, {
 			TextColor3 = "TextMuted",
 		}) :: TextLabel
-		Common.applyTextStroke(tacticalTitle)
-		Theme.registerFont(tacticalTitle, "Mono")
+		Common.applyTextStroke(keybindHeaderTitle)
+		Theme.registerFont(keybindHeaderTitle, "Mono")
 
 		Theme.create("Frame", {
 			Name = "HeaderDivider",
@@ -4594,38 +4540,13 @@ __modules["Containers/Hud"] = function()
 			Size = UDim2.new(1, 0, 0, 1),
 			BorderSizePixel = 0,
 			ZIndex = Registry.zLayers.Hud + 3,
-			Parent = tacticalHeader,
+			Parent = keybindHeader,
 		}, {
 			BackgroundColor3 = "BorderSubtle",
 		})
 
-		local ghostHeader = Theme.create("Frame", {
-			Name = "GhostHeader",
-			Position = UDim2.fromOffset(0, 0),
-			Size = UDim2.new(1, 0, 0, 16),
-			BackgroundTransparency = 1,
-			Visible = false,
-			ZIndex = Registry.zLayers.Hud + 2,
-			Parent = keybindInner,
-		}) :: Frame
-		local ghostHeaderLabel = Theme.create("TextLabel", {
-			Position = UDim2.fromOffset(8, 0),
-			Size = UDim2.new(1, -16, 1, 0),
-			BackgroundTransparency = 1,
-			Text = "keybinds",
-			TextSize = 9,
-			FontFace = Theme.Fonts.Mono,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = Registry.zLayers.Hud + 2,
-			Parent = ghostHeader,
-		}, {
-			TextColor3 = "TextMuted",
-		}) :: TextLabel
-		Theme.registerFont(ghostHeaderLabel, "Mono")
-
 		local keybindBody = Theme.create("Frame", {
 			Name = "Body",
-			Position = UDim2.fromOffset(0, 21),
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
@@ -4653,11 +4574,8 @@ __modules["Containers/Hud"] = function()
 		Common.applyTextStroke(emptyLabel)
 		Theme.registerFont(emptyLabel, "Mono")
 
-		Common.bindHoverHighlight(tacticalHeader, keybindOuterStroke, "AccentPrimary")
-		Common.makeDraggable(tacticalHeader, keybindOuter, function()
-			return Hud._keybindDraggable
-		end)
-		Common.makeDraggable(ghostHeader, keybindOuter, function()
+		Common.bindHoverHighlight(keybindHeader, keybindOuterStroke, "AccentPrimary")
+		Common.makeDraggable(keybindHeader, keybindOuter, function()
 			return Hud._keybindDraggable
 		end)
 
@@ -4668,21 +4586,16 @@ __modules["Containers/Hud"] = function()
 		Hud._watermarkDot = watermarkDot
 		Hud._watermarkIcon = watermarkIcon
 		Hud._watermarkPadding = watermarkPadding
-		Hud._keybindOuterStroke = keybindOuterStroke
-		Hud._keybindInner = keybindInner
-		Hud._ghostRail = ghostRail
-		Hud._tacticalHeader = tacticalHeader
+		Hud._keybindHeader = keybindHeader
 		Hud._keybindHeaderRule = keybindHeaderRule
-		Hud._tacticalHeaderTitle = tacticalTitle
-		Hud._ghostHeader = ghostHeader
-		Hud._ghostHeaderLabel = ghostHeaderLabel
+		Hud._keybindHeaderTitle = keybindHeaderTitle
 		Hud._keybindBody = keybindBody
 		Hud._emptyLabel = emptyLabel
 
 		local function syncHudLayout()
 			Hud.applyWatermarkStyle()
 			syncEmptyLabelHeight()
-			Hud.applyKeybindStyle()
+			Hud.applyKeybindHeaderLayout()
 			syncKeybindColumnWidths(true)
 		end
 
@@ -4795,13 +4708,6 @@ __modules["Containers/Hud"] = function()
 		Hud.syncKeybindVisibility()
 	end
 
-	function Hud.setKeybindStyle(style: Types.KeybindStyle)
-		if style == "Tactical" or style == "Ghost" or style == "Counter" then
-			Registry.keybindStyle = style
-			Hud.applyKeybindStyle()
-		end
-	end
-
 	function Hud.setKeybindAutoHide(enabled: boolean)
 		Registry.keybindAutoHideEmpty = enabled == true
 		Hud.syncKeybindVisibility()
@@ -4816,7 +4722,6 @@ __modules["Containers/Hud"] = function()
 		end
 		if Hud._keybindKeycapFontRole ~= nil then
 			Theme.registerFont(entry.keycapLabel, Hud._keybindKeycapFontRole)
-			Theme.registerFont(entry.ghostBindLabel, Hud._keybindKeycapFontRole)
 		end
 		if Hud._keybindModeFontRole ~= nil then
 			Theme.registerFont(entry.modeLabel, Hud._keybindModeFontRole)
@@ -4826,10 +4731,6 @@ __modules["Containers/Hud"] = function()
 		end
 		if Hud._keybindModeTextSize ~= nil then
 			Theme.setInstanceTextSize(entry.modeLabel, Hud._keybindModeTextSize, true)
-		end
-		local ghostSize = resolveGhostBindTextSize()
-		if ghostSize ~= nil then
-			Theme.setInstanceTextSize(entry.ghostBindLabel, ghostSize, true)
 		end
 	end
 
@@ -4852,13 +4753,6 @@ __modules["Containers/Hud"] = function()
 		if type(config.Width) == "number" and Registry.keybindFrame then
 			local clampedWidth = math.max(150, math.round(config.Width))
 			Registry.keybindFrame.Size = UDim2.fromOffset(clampedWidth, 0)
-		end
-		if config.ShowTopLine ~= nil then
-			local nextShowTopLine = config.ShowTopLine == true
-			if nextShowTopLine ~= Hud._keybindShowTopLine then
-				Hud._keybindShowTopLine = nextShowTopLine
-				styleChanged = true
-			end
 		end
 		if config.ShowMode ~= nil then
 			local nextShowMode = config.ShowMode == true
@@ -4914,10 +4808,7 @@ __modules["Containers/Hud"] = function()
 			end
 		end
 		if config.HeaderTextSize ~= nil then
-			if Hud._tacticalHeaderTitle and Theme.setInstanceTextSize(Hud._tacticalHeaderTitle, config.HeaderTextSize, true) then
-				styleChanged = true
-			end
-			if Hud._ghostHeaderLabel and Theme.setInstanceTextSize(Hud._ghostHeaderLabel, config.HeaderTextSize, true) then
+			if Hud._keybindHeaderTitle and Theme.setInstanceTextSize(Hud._keybindHeaderTitle, config.HeaderTextSize, true) then
 				styleChanged = true
 			end
 		end
@@ -4928,10 +4819,8 @@ __modules["Containers/Hud"] = function()
 				styleChanged = true
 			end
 		end
-		if config.Style ~= nil then
-			Hud.setKeybindStyle(config.Style)
-		elseif styleChanged then
-			Hud.applyKeybindStyle()
+		if styleChanged then
+			Hud.applyKeybindHeaderLayout()
 		end
 		if rowsChanged then
 			syncKeybindColumnWidths(true)
@@ -4966,7 +4855,6 @@ __modules["Containers/Hud"] = function()
 				entry.nameLabel.Text = displayName
 				entry.keycapLabel.Text = "[" .. keyName .. "]"
 				entry.modeLabel.Text = modeName
-				entry.ghostBindLabel.Text = formatGhostBindText(keyName, modeName)
 				signatureChanged = true
 			end
 		end
@@ -4989,7 +4877,6 @@ __modules["Containers/Hud"] = function()
 			entry.active = nextActive
 			Hud._activeCount += if nextActive then 1 else -1
 			applyRowActiveColors(entry)
-			refreshKeybindHeaderTitle()
 			Hud.syncKeybindVisibility()
 		end
 	end
@@ -5008,8 +4895,6 @@ __modules["Containers/Hud"] = function()
 			Visible = false,
 			ZIndex = Registry.zLayers.Hud + 2,
 			Parent = Hud._keybindBody,
-		}, {
-			BackgroundColor3 = "BgElevated",
 		}) :: Frame
 
 		local nameLabel = Theme.create("TextLabel", {
@@ -5076,33 +4961,12 @@ __modules["Containers/Hud"] = function()
 		Common.applyTextStroke(modeLabel)
 		Theme.registerFont(modeLabel, "Mono")
 
-		local ghostBindLabel = Theme.create("TextLabel", {
-			Name = "GhostBindLabel",
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.fromScale(1, 0),
-			Size = UDim2.new(0, 82, 1, 0),
-			BackgroundTransparency = 1,
-			Text = "",
-			TextSize = 10,
-			FontFace = Theme.Fonts.Mono,
-			TextXAlignment = Enum.TextXAlignment.Right,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			Visible = false,
-			ZIndex = Registry.zLayers.Hud + 2,
-			Parent = rowFrame,
-		}, {
-			TextColor3 = "AccentHover",
-		}) :: TextLabel
-		Common.applyTextStroke(ghostBindLabel)
-		Theme.registerFont(ghostBindLabel, "Mono")
-
 		local entry = {
 			row = rowFrame,
 			nameLabel = nameLabel,
 			rightMeta = rightMeta,
 			keycapLabel = keycapLabel,
 			modeLabel = modeLabel,
-			ghostBindLabel = ghostBindLabel,
 			listed = false,
 			active = false,
 			lastRenderSignature = "",
@@ -8412,33 +8276,14 @@ __modules["Containers/Groupbox"] = function()
 		local displayTitle = Common.formatText(title)
 		local searchTitle = string.lower(title)
 
-		local boxOuter = Theme.create("Frame", {
-			Name = "Groupbox_" .. displayTitle,
-			LayoutOrder = layoutOrder,
-			Size = UDim2.new(1, 0, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Base + 1,
-			Parent = parentColumn,
-		}) :: Frame
-		local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
-
-		local boxInner = Theme.create("Frame", {
-			Name = "BoxInner",
-			Size = UDim2.new(1, 0, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
-			BorderSizePixel = 0,
-			ClipsDescendants = false,
-			ZIndex = Registry.zLayers.Base + 1,
-			Parent = boxOuter,
-		}, {
-			BackgroundColor3 = "BgSurface",
-		}) :: Frame
-		Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
-
-		-- 3-sided borders (Left, Right, Bottom) leave the top edge open for the notched header.
-		Common.addContainerBorders(boxInner, Registry.zLayers.Base + 2, false)
+		local boxOuter, boxPadding, boxInner = Common.createBoxContainer(
+			parentColumn,
+			"Groupbox_" .. displayTitle,
+			layoutOrder,
+			false,
+			false,
+			Registry.zLayers.Base + 2
+		)
 
 		local _, headerTitle = Common.createHeaderRule(boxInner, displayTitle, "BgSurface", Registry.zLayers.Base + 3, {
 			TextSize = 14,
@@ -8511,48 +8356,28 @@ __modules["Containers/Tabbox"] = function()
 	local Tabbox = {}
 
 	function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: string?, layoutOrder: number)
-		local boxOuter = Theme.create("Frame", {
-			Name = "Tabbox_" .. tostring(title or layoutOrder),
-			LayoutOrder = layoutOrder,
-			Size = UDim2.new(1, 0, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Base + 1,
-			Parent = parentColumn,
-		}) :: Frame
-		local boxPadding = Common.addPadding(boxOuter, 0, 0, 0, 0)
-
-		local boxInner = Theme.create("Frame", {
-			Name = "BoxInner",
-			Size = UDim2.new(1, 0, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
-			BorderSizePixel = 0,
-			ClipsDescendants = true,
-			ZIndex = Registry.zLayers.Base + 1,
-			Parent = boxOuter,
-		}, {
-			BackgroundColor3 = "BgSurface",
-		}) :: Frame
-		Theme.registerSurface(boxInner, { BackgroundTransparency = "SurfaceTransparency" })
-
 		-- Render borders above TabStrip buttons so opaque tab headers never overwrite the 2px frame outline.
-		Common.addContainerBorders(boxInner, Registry.zLayers.Base + 5, true)
+		local boxOuter, boxPadding, boxInner = Common.createBoxContainer(
+			parentColumn,
+			"Tabbox_" .. tostring(title or layoutOrder),
+			layoutOrder,
+			true,
+			true,
+			Registry.zLayers.Base + 5
+		)
 
-		Theme.create("Frame", {
-			Name = "HighlightBar",
-			Position = UDim2.fromOffset(1, 1),
-			Size = UDim2.new(1, -2, 0, 1),
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Base + 4,
-			Parent = boxInner,
-		}, {
-			BackgroundColor3 = "AccentPrimary",
-		})
+		local headerTopOffset = 1 + Common.HEADER_RULE_THICKNESS
+		Common.addAccentRule(
+			boxInner,
+			"HighlightBar",
+			UDim2.fromOffset(1, 1),
+			UDim2.new(1, -2, 0, Common.HEADER_RULE_THICKNESS),
+			Registry.zLayers.Base + 4
+		)
 
 		local tabStrip = Theme.create("Frame", {
 			Name = "TabStrip",
-			Position = UDim2.fromOffset(2, 2),
+			Position = UDim2.fromOffset(2, headerTopOffset),
 			Size = UDim2.new(1, -4, 0, 20),
 			BackgroundTransparency = 1,
 			ZIndex = Registry.zLayers.Base + 2,
@@ -8589,7 +8414,7 @@ __modules["Containers/Tabbox"] = function()
 			lastStripHeight = stripHeight
 			tabStrip.Size = UDim2.new(1, -4, 0, stripHeight)
 			for _, subtab in subtabOrder do
-				subtab.Body.Position = UDim2.fromOffset(0, stripHeight + 2)
+				subtab.Body.Position = UDim2.fromOffset(0, stripHeight + headerTopOffset)
 			end
 		end
 		syncTabboxLayout()
@@ -8643,7 +8468,7 @@ __modules["Containers/Tabbox"] = function()
 
 			local body = Theme.create("Frame", {
 				Name = "Body_" .. displayName,
-				Position = UDim2.fromOffset(0, 22),
+				Position = UDim2.fromOffset(0, lastStripHeight + headerTopOffset),
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BackgroundTransparency = 1,
@@ -13789,11 +13614,6 @@ __modules["Init"] = function()
 	function Library:SetKeybindListVisibility(visible: boolean)
 		ensureScreenGui()
 		Hud.setKeybindListVisibility(visible)
-	end
-
-	function Library:SetKeybindStyle(style: Types.KeybindStyle)
-		ensureScreenGui()
-		Hud.setKeybindStyle(style)
 	end
 
 	function Library:SetKeybindAutoHide(enabled: boolean)
