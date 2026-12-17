@@ -9,6 +9,8 @@ local BuiltinBrand = require("../Core/BuiltinBrand")
 local Common = require("../Components/Common")
 local Hud = require("./Hud")
 local Tab = require("./Tab")
+local FlipTransition = require("./Window/FlipTransition")
+local CustomCursor = require("./Window/CustomCursor")
 local Types = require("../Types")
 
 local Window = {}
@@ -156,14 +158,12 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 		BackgroundTransparency = 1,
 		Text = "workspace",
 		TextSize = 10,
-		FontFace = Theme.Fonts.Mono,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		ZIndex = Registry.zLayers.StickyHeader + 1,
 		Parent = headerMeta,
 	}, {
 		TextColor3 = "TextMuted",
-	}) :: TextLabel
-	Theme.registerFont(breadcrumbLabel, "Mono")
+	}, "Mono") :: TextLabel
 
 	local subtitleLabel = Theme.create("TextLabel", {
 		Name = "SubtitleLabel",
@@ -173,15 +173,13 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 		BackgroundTransparency = 1,
 		Text = "",
 		TextSize = 10,
-		FontFace = Theme.Fonts.Mono,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Visible = false,
 		ZIndex = Registry.zLayers.StickyHeader + 1,
 		Parent = headerMeta,
 	}, {
 		TextColor3 = "TextMuted",
-	}) :: TextLabel
-	Theme.registerFont(subtitleLabel, "Mono")
+	}, "Mono") :: TextLabel
 
 	local pageTitleLabel = Theme.create("TextLabel", {
 		Position = UDim2.fromOffset(14, 18),
@@ -189,15 +187,13 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 		BackgroundTransparency = 1,
 		Text = "overview",
 		TextSize = 16,
-		FontFace = Theme.Fonts.PrimaryBold,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		ZIndex = Registry.zLayers.StickyHeader + 1,
 		Parent = topHeader,
 	}, {
 		TextColor3 = "TextPrimary",
-	}) :: TextLabel
-	Theme.registerFont(pageTitleLabel, "PrimaryBold")
+	}, "PrimaryBold") :: TextLabel
 
 	local showSearch = config.ShowSearch ~= false
 	local initialPrefix = if config.PresetPrefix ~= nil then config.PresetPrefix else "preset: "
@@ -224,14 +220,12 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 		BackgroundTransparency = 1,
 		Text = Common.formatText(initialPrefix .. initialValue),
 		TextSize = 10,
-		FontFace = Theme.Fonts.Mono,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		ZIndex = Registry.zLayers.StickyHeader + 2,
 		Parent = configStatusPill,
 	}, {
 		TextColor3 = "TextMuted",
-	}) :: TextLabel
-	Theme.registerFont(configStatusLabel, "Mono")
+	}, "Mono") :: TextLabel
 
 	local searchWrap = Theme.create("Frame", {
 		Name = "SearchWrap",
@@ -319,15 +313,13 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 		AutoButtonColor = false,
 		Text = "×",
 		TextSize = 12,
-		FontFace = Theme.Fonts.Mono,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Visible = false,
 		ZIndex = Registry.zLayers.StickyHeader + 3,
 		Parent = searchWrap,
 	}, {
 		TextColor3 = "TextMuted",
-	}) :: TextButton
-	Theme.registerFont(clearButton, "Mono")
+	}, "Mono") :: TextButton
 
 	local shortcutBadge = Theme.create("TextLabel", {
 		Name = "ShortcutHint",
@@ -336,16 +328,14 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 		Size = UDim2.fromOffset(38, 16),
 		Text = "ctrl+k",
 		TextSize = 9,
-		FontFace = Theme.Fonts.Mono,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		ZIndex = Registry.zLayers.StickyHeader + 2,
 		Parent = searchWrap,
 	}, {
 		BackgroundColor3 = "BgCanvas",
 		TextColor3 = "TextMuted",
-	}) :: TextLabel
+	}, "Mono") :: TextLabel
 	Common.addStroke(shortcutBadge, "BorderSubtle", 1)
-	Theme.registerFont(shortcutBadge, "Mono")
 
 	return {
 		topHeader = topHeader,
@@ -368,218 +358,9 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 	}
 end
 
-local SHOWCASE_GROW_SPLIT = 0.42
-local SHOWCASE_MIN_SCALE = 0.34
-local SHOWCASE_OPEN_DURATION = 0.78
-local SHOWCASE_CLOSE_DURATION = 0.66
-local SHOWCASE_SPINE_WIDTH = 6
-local SHOWCASE_PERSPECTIVE_BOW = 0.03
-local SHOWCASE_GLARE_SEQUENCE = NumberSequence.new({
-	NumberSequenceKeypoint.new(0, 1),
-	NumberSequenceKeypoint.new(0.42, 1),
-	NumberSequenceKeypoint.new(0.50, 0.90),
-	NumberSequenceKeypoint.new(0.58, 1),
-	NumberSequenceKeypoint.new(1, 1),
-})
-
-type ShowcaseShell = {
-	card: Frame,
-	cardStroke: UIStroke,
-	accentTop: Frame,
-	spineHighlight: Frame,
-	glareOverlay: Frame,
-	glareGradient: UIGradient,
-	backFace: Frame,
-	frontShell: Frame,
-	shellSidebar: Frame,
-	shellContent: Frame,
-	animDrive: NumberValue,
-}
-
-local function evaluateSmootherstep(unitProgress: number): number
-	local t = math.clamp(unitProgress, 0, 1)
-	return t * t * t * (t * (t * 6 - 15) + 10)
-end
-
-local function calculateWindowCenter(mainFrame: Frame, windowSize: Vector2, scale: number): UDim2
-	local position = mainFrame.Position
-	return UDim2.new(
-		position.X.Scale,
-		position.X.Offset + math.round((windowSize.X * scale) * 0.5),
-		position.Y.Scale,
-		position.Y.Offset + math.round((windowSize.Y * scale) * 0.5)
-	)
-end
-
-local function buildShowcaseShell(
-	screenGui: ScreenGui,
-	windowSize: Vector2,
-	sidebarWidth: number
-): ShowcaseShell
-	local showcaseCard = Theme.create("Frame", {
-		Name = "ShowcaseFlipCard",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(windowSize.X, windowSize.Y),
-		BorderSizePixel = 0,
-		ClipsDescendants = true,
-		Visible = false,
-		ZIndex = Registry.zLayers.Modal,
-		Parent = screenGui,
-	}, {
-		BackgroundColor3 = "BgCanvas",
-	}) :: Frame
-	local cardStroke = Common.addStroke(showcaseCard, "BorderStrong", 1)
-
-	local animDrive = Theme.create("NumberValue", {
-		Name = "FlipProgressDrive",
-		Value = 0,
-		Parent = showcaseCard,
-	}) :: NumberValue
-
-	local accentTop = Theme.create("Frame", {
-		Name = "ShowcaseAccentTop",
-		Size = UDim2.new(1, 0, 0, 2),
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Modal + 5,
-		Parent = showcaseCard,
-	}, {
-		BackgroundColor3 = "AccentPrimary",
-	}) :: Frame
-
-	local spineHighlight = Theme.create("Frame", {
-		Name = "ShowcaseSpineHighlight",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Modal + 6,
-		Parent = showcaseCard,
-	}, {
-		BackgroundColor3 = "AccentPrimary",
-	}) :: Frame
-
-	local glareOverlay = Theme.create("Frame", {
-		Name = "ShowcaseGlare",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 0,
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Modal + 5,
-		Parent = showcaseCard,
-	}, {
-		BackgroundColor3 = "TextPrimary",
-	}) :: Frame
-
-	local glareGradient = Theme.create("UIGradient", {
-		Rotation = 22,
-		Transparency = SHOWCASE_GLARE_SEQUENCE,
-		Offset = Vector2.new(-0.9, 0),
-		Parent = glareOverlay,
-	}) :: UIGradient
-
-	local showcaseBackFace = Theme.create("Frame", {
-		Name = "BackFace",
-		Size = UDim2.fromScale(1, 1),
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Modal + 2,
-		Parent = showcaseCard,
-	}, {
-		BackgroundColor3 = "BgSidebar",
-	}) :: Frame
-
-	local showcaseFrontShell = Theme.create("Frame", {
-		Name = "FrontShell",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Visible = false,
-		ZIndex = Registry.zLayers.Modal + 2,
-		Parent = showcaseCard,
-	}) :: Frame
-
-	-- Proportional X scales allow the front layout to foreshorten with the flip without left-edge clipping.
-	local initialSidebarRatio = math.clamp(sidebarWidth / math.max(1, windowSize.X), 0.05, 0.45)
-	local shellSidebar = Theme.create("Frame", {
-		Size = UDim2.fromScale(initialSidebarRatio, 1),
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Modal + 2,
-		Parent = showcaseFrontShell,
-	}, {
-		BackgroundColor3 = "BgSidebar",
-	}) :: Frame
-
-	Theme.create("Frame", {
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(1, 0),
-		Size = UDim2.new(0, 1, 1, 0),
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Modal + 3,
-		Parent = shellSidebar,
-	}, {
-		BackgroundColor3 = "BorderSubtle",
-	})
-
-	local shellContent = Theme.create("Frame", {
-		Position = UDim2.fromScale(initialSidebarRatio, 0),
-		Size = UDim2.fromScale(1 - initialSidebarRatio, 1),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Modal + 2,
-		Parent = showcaseFrontShell,
-	}) :: Frame
-
-	Theme.create("Frame", {
-		Position = UDim2.fromOffset(0, 57),
-		Size = UDim2.new(1, 0, 0, 1),
-		BorderSizePixel = 0,
-		ZIndex = Registry.zLayers.Modal + 3,
-		Parent = shellContent,
-	}, {
-		BackgroundColor3 = "BorderSubtle",
-	})
-
-	local shellLeftCol = Theme.create("Frame", {
-		Position = UDim2.new(0.03, 0, 0, 74),
-		Size = UDim2.new(0.45, 0, 1, -92),
-		BackgroundTransparency = 0.25,
-		ZIndex = Registry.zLayers.Modal + 2,
-		Parent = shellContent,
-	}, {
-		BackgroundColor3 = "BgSurface",
-	}) :: Frame
-	Common.addStroke(shellLeftCol, "BorderSubtle", 1)
-
-	local shellRightCol = Theme.create("Frame", {
-		Position = UDim2.new(0.52, 0, 0, 74),
-		Size = UDim2.new(0.45, 0, 1, -92),
-		BackgroundTransparency = 0.25,
-		ZIndex = Registry.zLayers.Modal + 2,
-		Parent = shellContent,
-	}, {
-		BackgroundColor3 = "BgSurface",
-	}) :: Frame
-	Common.addStroke(shellRightCol, "BorderSubtle", 1)
-
-	return {
-		card = showcaseCard,
-		cardStroke = cardStroke,
-		accentTop = accentTop,
-		spineHighlight = spineHighlight,
-		glareOverlay = glareOverlay,
-		glareGradient = glareGradient,
-		backFace = showcaseBackFace,
-		frontShell = showcaseFrontShell,
-		shellSidebar = shellSidebar,
-		shellContent = shellContent,
-		animDrive = animDrive,
-	}
-end
-
-local function offsetUDim2(base: UDim2, offsetX: number, offsetY: number): UDim2
-	return UDim2.new(base.X.Scale, base.X.Offset + offsetX, base.Y.Scale, base.Y.Offset + offsetY)
-end
-
 function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConfig)
 	local initialViewport = Common.getViewportSize(screenGui)
+	Registry.viewportSize = initialViewport
 	local rawSize: any = config.Size
 	local defaultSize: Vector2
 	if rawSize == nil then
@@ -691,21 +472,6 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	}, {
 		BackgroundColor3 = "BgCanvas",
 	}) :: Frame
-
-	-- Keeps Roblox's cursor unlocked in first-person / LockCenter camera games while the UI is open.
-	local modalButton = Theme.create("TextButton", {
-		Name = "ModalUnlocker",
-		Size = UDim2.fromOffset(0, 0),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Text = "",
-		Active = false,
-		Selectable = false,
-		Visible = true,
-		Modal = false,
-		ZIndex = 0,
-		Parent = screenGui,
-	}) :: TextButton
 	Common.addStroke(mainFrame, "BorderSubtle", 1)
 	Theme.registerSurface(mainFrame, { BackgroundTransparency = "WindowTransparency" })
 	local _, mainSpecularGradient = Common.addSpecularTopLine(mainFrame, "AccentPrimary", Registry.zLayers.StickyHeader + 2)
@@ -771,15 +537,13 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		BackgroundTransparency = 1,
 		Text = "",
 		TextSize = 10,
-		FontFace = Theme.Fonts.Mono,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		ZIndex = Registry.zLayers.StickyHeader + 1,
 		Parent = footerBar,
 	}, {
 		TextColor3 = "TextMuted",
-	}) :: TextLabel
-	Theme.registerFont(footerLabel, "Mono")
+	}, "Mono") :: TextLabel
 
 	local function getRenderedWindowSize(): Vector2
 		return Vector2.new(currentWindowSize.X * activeBaseScale, currentWindowSize.Y * activeBaseScale)
@@ -1027,8 +791,6 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	end
 
 	local lastSearchQuery = ""
-	local matchedEntries: { Registry.SearchEntry } = {}
-	local nextMatchedEntries: { Registry.SearchEntry } = {}
 	local groupboxVisibleCount: { [GuiObject]: number } = {}
 
 	local function setVisibleIfChanged(instance: GuiObject, visible: boolean)
@@ -1038,14 +800,14 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	end
 
 	local function updateSearchFilter(rawQuery: string)
-		local query = string.lower((string.gsub(rawQuery, "^%s*(.-)%s*$", "%1")))
+		local preparedQuery = Common.prepareSearchQuery(rawQuery)
+		local query = preparedQuery.normalized
 		if query == lastSearchQuery then
 			return
 		end
 
 		if query == "" then
 			lastSearchQuery = ""
-			table.clear(matchedEntries)
 			for _, entry in Registry.searchEntries do
 				setVisibleIfChanged(entry.rowInstance, not Registry.userHiddenRows[entry.rowInstance])
 				setVisibleIfChanged(entry.groupbox, true)
@@ -1056,17 +818,11 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 			return
 		end
 
-		-- Exact substring mode (<3 chars) is monotonic, so narrowing matchedEntries is valid only without fuzzy edits.
-		local isPrefixNarrowing = #query < 3
-			and lastSearchQuery ~= ""
-			and string.sub(query, 1, #lastSearchQuery) == lastSearchQuery
-		local sourceEntries: { Registry.SearchEntry } = if isPrefixNarrowing then matchedEntries else Registry.searchEntries
-
 		table.clear(groupboxVisibleCount)
-		table.clear(nextMatchedEntries)
+		local matchCount = 0
 		local firstMatchedTab: any = nil
 
-		for _, entry in sourceEntries do
+		for _, entry in Registry.searchEntries do
 			if groupboxVisibleCount[entry.groupbox] == nil then
 				groupboxVisibleCount[entry.groupbox] = 0
 			end
@@ -1074,10 +830,10 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 				setVisibleIfChanged(entry.rowInstance, false)
 				continue
 			end
-			local matched = Common.scoreSearchMatch(query, entry.keywords, entry.tokens) ~= nil
+			local matched = Common.matchesPreparedSearch(preparedQuery, entry.keywords, entry.tokens)
 			setVisibleIfChanged(entry.rowInstance, matched)
 			if matched then
-				table.insert(nextMatchedEntries, entry)
+				matchCount += 1
 				groupboxVisibleCount[entry.groupbox] += 1
 				if firstMatchedTab == nil then
 					firstMatchedTab = entry.tab
@@ -1090,10 +846,9 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		end
 
 		lastSearchQuery = query
-		matchedEntries, nextMatchedEntries = nextMatchedEntries, matchedEntries
 
 		if searchState.onSearch then
-			task.spawn(searchState.onSearch, query, #matchedEntries)
+			task.spawn(searchState.onSearch, query, matchCount)
 		end
 
 		if searchState.autoSwitchTab and firstMatchedTab and (activeTab == nil or firstMatchedTab ~= activeTab) then
@@ -1209,7 +964,7 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 			headerParts.searchIconImage.Visible = true
 			headerParts.searchLens.Visible = false
 			headerParts.searchHandle.Visible = false
-		end)
+		end, headerParts.searchIconImage)
 	end
 
 	function windowObject:SetSearchVisible(visible: boolean)
@@ -1332,14 +1087,12 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		syncChromeMetrics()
 	end
 
-	function windowObject:SetLogoIcon(_iconSource: string?) end
-
 	Icons.resolveAsync(BuiltinBrand.LogoName, function(assetId: string)
 		if sidebarParts.watermarkImage.Parent == nil then
 			return
 		end
 		sidebarParts.watermarkImage.Image = assetId
-	end)
+	end, sidebarParts.watermarkImage)
 	if config.Subtitle ~= nil and config.Subtitle ~= "" then
 		windowObject:SetSubtitle(config.Subtitle)
 	end
@@ -1427,7 +1180,9 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	end
 
 	local function syncViewportLayout(closePopovers: boolean?)
+		Registry.viewportSize = nil
 		local viewport = Common.getViewportSize(screenGui)
+		Registry.viewportSize = viewport
 		local nextScale = resolveBaseScale(viewport)
 		if nextScale ~= activeBaseScale then
 			activeBaseScale = nextScale
@@ -1499,13 +1254,13 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 			local dragStartY = input.Position.Y
 			local startWidth = currentWindowSize.X
 			local startHeight = currentWindowSize.Y
-			Registry.activeDrag = function(pointerX: number, pointerY: number)
+			Registry.beginDrag(resizeGrip, function(pointerX: number, pointerY: number)
 				applyWindowDimensions(
 					startWidth + (pointerX - dragStartX) / activeBaseScale,
 					startHeight + (pointerY - dragStartY) / activeBaseScale,
 					true
 				)
-			end
+			end)
 		end)
 	end
 
@@ -1548,7 +1303,7 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 			local blur = Registry.blurEffect
 			if not blur or not blur.Parent then
 				blur = Theme.create("BlurEffect", {
-					Name = "DevoidBlur_" .. Services.HttpService:GenerateGUID(false),
+					Name = Services.HttpService:GenerateGUID(false),
 					Size = 0,
 					Enabled = true,
 					Parent = Services.Lighting,
@@ -1590,116 +1345,19 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		end
 	end
 
-	local showcase = buildShowcaseShell(screenGui, currentWindowSize, sidebarWidth)
-	local flipState = {
-		enabled = config.FlipAnimation ~= false,
-		progress = if windowObject.IsOpen then 1 else 0,
-		startProgress = if windowObject.IsOpen then 1 else 0,
-		targetProgress = if windowObject.IsOpen then 1 else 0,
-	}
-
-	local function applyShowcaseFlipProgress(rawProgress: number)
-		local progress = math.clamp(rawProgress, 0, 1)
-		local windowCenter = calculateWindowCenter(mainFrame, currentWindowSize, activeBaseScale)
-		local renderedWidth = currentWindowSize.X * activeBaseScale
-		local renderedHeight = currentWindowSize.Y * activeBaseScale
-
-		if progress <= SHOWCASE_GROW_SPLIT then
-			local normalizedStep = progress / SHOWCASE_GROW_SPLIT
-			local eased = evaluateSmootherstep(normalizedStep)
-			local scaleFactor = SHOWCASE_MIN_SCALE + ((1 - SHOWCASE_MIN_SCALE) * eased)
-			local cardWidth = math.max(12, math.round(renderedWidth * scaleFactor))
-			local cardHeight = math.max(12, math.round(renderedHeight * scaleFactor))
-			local verticalOffset = math.round(16 * (1 - eased))
-			local edgeAlpha = if normalizedStep < 0.35 then (1 - (normalizedStep / 0.35)) else 0
-
-			showcase.card.Size = UDim2.fromOffset(cardWidth, cardHeight)
-			showcase.card.Position = offsetUDim2(windowCenter, 0, verticalOffset)
-			showcase.frontShell.Visible = false
-			showcase.backFace.Visible = true
-			showcase.card.BackgroundTransparency = edgeAlpha
-			showcase.backFace.BackgroundTransparency = edgeAlpha
-			showcase.cardStroke.Transparency = edgeAlpha
-			showcase.accentTop.BackgroundTransparency = edgeAlpha
-			showcase.glareOverlay.BackgroundTransparency = edgeAlpha
-			showcase.glareGradient.Offset = Vector2.new(-0.9 + (0.6 * eased), 0)
-			showcase.spineHighlight.BackgroundTransparency = 1
-			return
+	local flipTransition = FlipTransition.new(
+		screenGui,
+		mainFrame,
+		sidebarWidth,
+		windowObject.IsOpen,
+		config.FlipAnimation ~= false,
+		function()
+			return currentWindowSize, activeBaseScale
 		end
-
-		local normalizedStep = (progress - SHOWCASE_GROW_SPLIT) / (1 - SHOWCASE_GROW_SPLIT)
-		local eased = evaluateSmootherstep(normalizedStep)
-		local rotationAngle = math.pi * (1 - eased)
-		local cosTheta = math.cos(rotationAngle)
-		local absCosTheta = math.abs(cosTheta)
-		local sinTheta = math.sin(rotationAngle)
-
-		local perspectiveScaleY = 1 + (SHOWCASE_PERSPECTIVE_BOW * sinTheta)
-		local cardWidth = math.max(SHOWCASE_SPINE_WIDTH, math.round(renderedWidth * absCosTheta))
-		local cardHeight = math.max(16, math.round(renderedHeight * perspectiveScaleY))
-
-		showcase.card.Size = UDim2.fromOffset(cardWidth, cardHeight)
-		showcase.card.Position = windowCenter
-		showcase.cardStroke.Transparency = 0
-		showcase.accentTop.BackgroundTransparency = 0
-		showcase.glareOverlay.BackgroundTransparency = 0
-		showcase.glareGradient.Offset = Vector2.new(-0.3 + (1.2 * eased), 0)
-		showcase.spineHighlight.BackgroundTransparency = 1 - (math.pow(sinTheta, 8) * 0.34)
-
-		if cosTheta >= 0 then
-			showcase.backFace.Visible = false
-			showcase.frontShell.Visible = true
-			showcase.card.BackgroundTransparency = Theme.CurrentSurface.WindowTransparency
-			local sidebarRatio = math.clamp(sidebarWidth / math.max(1, currentWindowSize.X), 0.05, 0.45)
-			showcase.shellSidebar.Size = UDim2.fromScale(sidebarRatio, 1)
-			showcase.shellContent.Position = UDim2.fromScale(sidebarRatio, 0)
-			showcase.shellContent.Size = UDim2.fromScale(1 - sidebarRatio, 1)
-		else
-			showcase.frontShell.Visible = false
-			showcase.backFace.Visible = true
-			showcase.card.BackgroundTransparency = 0
-			showcase.backFace.BackgroundTransparency = 0
-		end
-	end
-
-	-- Linear driver updates one continuous [0, 1] curve so mid-flip reversals remain continuous without dual-tween hitches.
-	Registry.trackSignal(showcase.animDrive:GetPropertyChangedSignal("Value"):Connect(function()
-		if Registry.activeTweens[showcase.animDrive] ~= nil and showcase.card.Visible and not Registry.isUnloaded then
-			local driverValue = math.clamp(showcase.animDrive.Value, 0, 1)
-			local interpolated = flipState.startProgress + ((flipState.targetProgress - flipState.startProgress) * driverValue)
-			flipState.progress = interpolated
-			applyShowcaseFlipProgress(interpolated)
-		end
-	end))
-
-	local function tweenShowcaseFlip(targetProgress: number, fullDuration: number, activeNonce: number, onDone: () -> ())
-		Registry.cancelTween(showcase.animDrive)
-		local delta = math.abs(targetProgress - flipState.progress)
-		if delta <= 0.001 then
-			flipState.progress = targetProgress
-			applyShowcaseFlipProgress(targetProgress)
-			if visibilityNonce == activeNonce and not Registry.isUnloaded then
-				onDone()
-			end
-			return
-		end
-
-		flipState.startProgress = flipState.progress
-		flipState.targetProgress = targetProgress
-		showcase.animDrive.Value = 0
-
-		local scaledDuration = math.max(0.10, fullDuration * delta)
-		Overlay.tween(showcase.animDrive, scaledDuration, { Value = 1 }, function()
-			if visibilityNonce == activeNonce and not Registry.isUnloaded then
-				flipState.progress = targetProgress
-				applyShowcaseFlipProgress(targetProgress)
-				onDone()
-			end
-		end, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut)
-	end
+	)
 
 	function windowObject:SetFlipAnimation(enabled: boolean)
-		flipState.enabled = enabled == true
+		flipTransition.setEnabled(enabled)
 	end
 
 	function windowObject:PulseSpecular()
@@ -1711,158 +1369,14 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		end)
 	end
 
-	local cursorState = {
-		enabled = config.CustomCursor ~= false,
-		active = false,
-		hasSavedMouseIcon = false,
-		savedMouseIconEnabled = true,
-		cachedAccentColor = nil :: Color3?,
-		cachedBgCanvas = nil :: Color3?,
-		cachedOutlineColor = nil :: Color3?,
-		lastMouseX = -1,
-		lastMouseY = -1,
-		fill = nil :: any,
-		outline = nil :: any,
-		connection = nil :: RBXScriptConnection?,
-	}
-
-	local function ensureCursorDrawings(): boolean
-		if cursorState.fill ~= nil and cursorState.outline ~= nil then
-			return true
-		end
-		local fill = Services.createDrawing("Triangle")
-		if fill == nil then
-			return false
-		end
-		local outline = Services.createDrawing("Triangle")
-		if outline == nil then
-			Services.destroyDrawing(fill)
-			return false
-		end
-
-		fill.Thickness = 1
-		fill.Filled = true
-		fill.Transparency = 1
-		fill.ZIndex = 1000
-		fill.Visible = false
-
-		outline.Thickness = 1
-		outline.Filled = false
-		outline.Transparency = 1
-		outline.ZIndex = 1001
-		outline.Visible = false
-
-		cursorState.fill = fill
-		cursorState.outline = outline
-		return true
-	end
-
-	local function updateCursorFrame()
-		if not cursorState.active or Registry.isUnloaded or screenGui.Parent == nil then
-			return
-		end
-		local userInput = Services.UserInputService
-		if userInput.MouseIconEnabled then
-			userInput.MouseIconEnabled = false
-		end
-
-		local fill = cursorState.fill
-		local outline = cursorState.outline
-		local accentColor = Theme.Current.AccentPrimary
-		if cursorState.cachedAccentColor ~= accentColor then
-			cursorState.cachedAccentColor = accentColor
-			fill.Color = accentColor
-		end
-		local bgCanvas = Theme.Current.BgCanvas
-		if cursorState.cachedBgCanvas ~= bgCanvas or cursorState.cachedOutlineColor == nil then
-			cursorState.cachedBgCanvas = bgCanvas
-			local outlineColor = Theme.getColor("BorderOuter")
-			cursorState.cachedOutlineColor = outlineColor
-			outline.Color = outlineColor
-		end
-
-		local mousePos = userInput:GetMouseLocation()
-		local mouseX = mousePos.X
-		local mouseY = mousePos.Y
-		if cursorState.lastMouseX ~= mouseX or cursorState.lastMouseY ~= mouseY or not fill.Visible then
-			cursorState.lastMouseX = mouseX
-			cursorState.lastMouseY = mouseY
-			local pointA = Vector2.new(mouseX, mouseY)
-			local pointB = Vector2.new(mouseX + 16, mouseY + 6)
-			local pointC = Vector2.new(mouseX + 6, mouseY + 16)
-			fill.PointA = pointA
-			fill.PointB = pointB
-			fill.PointC = pointC
-			outline.PointA = pointA
-			outline.PointB = pointB
-			outline.PointC = pointC
-		end
-		if not fill.Visible then
-			fill.Visible = true
-		end
-		if not outline.Visible then
-			outline.Visible = true
-		end
-	end
-
-	local function stopCursorLoop()
-		cursorState.active = false
-		cursorState.lastMouseX = -1
-		cursorState.lastMouseY = -1
-		if cursorState.connection ~= nil then
-			cursorState.connection:Disconnect()
-			cursorState.connection = nil
-		end
-		if cursorState.fill ~= nil then
-			cursorState.fill.Visible = false
-		end
-		if cursorState.outline ~= nil then
-			cursorState.outline.Visible = false
-		end
-	end
-
-	local function syncMouseAndCursor(isOpen: boolean)
-		modalButton.Modal = isOpen
-
-		if not isOpen then
-			stopCursorLoop()
-			if cursorState.hasSavedMouseIcon then
-				Services.UserInputService.MouseIconEnabled = cursorState.savedMouseIconEnabled
-				cursorState.hasSavedMouseIcon = false
-			end
-			return
-		end
-
-		if not cursorState.hasSavedMouseIcon then
-			cursorState.savedMouseIconEnabled = Services.UserInputService.MouseIconEnabled == true
-			cursorState.hasSavedMouseIcon = true
-		end
-
-		if cursorState.enabled and ensureCursorDrawings() then
-			cursorState.active = true
-			if cursorState.connection == nil then
-				cursorState.connection = Services.RunService.RenderStepped:Connect(updateCursorFrame)
-			end
-			updateCursorFrame()
-		else
-			stopCursorLoop()
-			Services.UserInputService.MouseIconEnabled = true
-		end
-	end
-
-	table.insert(Registry.unloadCallbacks, function()
-		syncMouseAndCursor(false)
-		Services.destroyDrawing(cursorState.fill)
-		Services.destroyDrawing(cursorState.outline)
-		cursorState.fill = nil
-		cursorState.outline = nil
-	end)
+	local customCursor = CustomCursor.new(screenGui, config.CustomCursor ~= false)
 
 	function windowObject:SetCustomCursor(enabled: boolean)
-		cursorState.enabled = enabled == true
-		if windowObject.IsOpen then
-			syncMouseAndCursor(true)
-		end
+		customCursor.setEnabled(enabled, windowObject.IsOpen)
+	end
+
+	local function isVisibilityNonceCurrent(nonce: number): boolean
+		return visibilityNonce == nonce
 	end
 
 	function windowObject:SetVisible(visible: boolean)
@@ -1870,21 +1384,20 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		windowObject.IsOpen = nextOpen
 		visibilityNonce += 1
 		local activeNonce = visibilityNonce
-		Registry.cancelTween(showcase.animDrive)
+		flipTransition.cancel()
 		Hud.syncKeybindVisibility()
 		syncBlurEffect()
-		syncMouseAndCursor(nextOpen)
+		customCursor.sync(nextOpen)
 
 		if nextOpen then
 			if isBackdropDimEnabled then
 				backdrop.Visible = true
 				backdrop.BackgroundTransparency = 1
-				Overlay.tween(backdrop, if flipState.enabled then 0.44 else 0.16, { BackgroundTransparency = 0.78 })
+				Overlay.tween(backdrop, if flipTransition.isEnabled() then 0.44 else 0.16, { BackgroundTransparency = 0.78 })
 			end
 
-			if not flipState.enabled then
-				flipState.progress = 1
-				showcase.card.Visible = false
+			if not flipTransition.isEnabled() then
+				flipTransition.hideImmediate(1)
 				mainFrame.Visible = true
 				windowScale.Scale = 0.96 * activeBaseScale
 				Overlay.tween(windowScale, 0.14, { Scale = activeBaseScale })
@@ -1893,15 +1406,8 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 
 			mainFrame.Visible = false
 			windowScale.Scale = activeBaseScale
-			if not showcase.card.Visible then
-				flipState.progress = 0
-			end
-			applyShowcaseFlipProgress(flipState.progress)
-			showcase.card.Visible = true
-
-			tweenShowcaseFlip(1, SHOWCASE_OPEN_DURATION, activeNonce, function()
+			flipTransition.playOpen(activeNonce, isVisibilityNonceCurrent, function()
 				if windowObject.IsOpen then
-					showcase.card.Visible = false
 					mainFrame.Visible = true
 					windowObject:PulseSpecular()
 				end
@@ -1911,16 +1417,15 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 			Overlay.hideTooltip()
 
 			if backdrop.Visible then
-				Overlay.tween(backdrop, if flipState.enabled then 0.52 else 0.10, { BackgroundTransparency = 1 }, function()
+				Overlay.tween(backdrop, if flipTransition.isEnabled() then 0.52 else 0.10, { BackgroundTransparency = 1 }, function()
 					if visibilityNonce == activeNonce and not windowObject.IsOpen then
 						backdrop.Visible = false
 					end
 				end)
 			end
 
-			if not flipState.enabled then
-				flipState.progress = 0
-				showcase.card.Visible = false
+			if not flipTransition.isEnabled() then
+				flipTransition.hideImmediate(0)
 				Overlay.tween(windowScale, 0.10, { Scale = 0.97 * activeBaseScale }, function()
 					if visibilityNonce == activeNonce and not windowObject.IsOpen then
 						mainFrame.Visible = false
@@ -1930,18 +1435,11 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 				return
 			end
 
-			if mainFrame.Visible then
-				flipState.progress = 1
-			end
+			local wasMainVisible = mainFrame.Visible
 			mainFrame.Visible = false
 			windowScale.Scale = activeBaseScale
-			applyShowcaseFlipProgress(flipState.progress)
-			showcase.card.Visible = true
-
-			tweenShowcaseFlip(0, SHOWCASE_CLOSE_DURATION, activeNonce, function()
-				if not windowObject.IsOpen then
-					showcase.card.Visible = false
-				end
+			flipTransition.playClose(activeNonce, isVisibilityNonceCurrent, wasMainVisible, function()
+				-- Card visibility already reset by FlipTransition.
 			end)
 		end
 	end

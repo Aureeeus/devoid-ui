@@ -399,14 +399,14 @@ function Hud.syncKeybindVisibility()
 	keybindOuter.Visible = shouldShow
 end
 
-function Hud.init(hudLayer: Frame)
+function Hud.reset()
 	Hud._watermarkLabel = nil
 	Hud._watermarkSpecular = nil
 	Hud._watermarkDot = nil
 	Hud._watermarkIcon = nil
 	Hud._watermarkPadding = nil
 	Hud._watermarkDraggable = true
-	Hud._watermarkLowercase = true
+	Hud._watermarkLowercase = Registry.lowercaseText
 	Hud._watermarkRawText = "devoid"
 	Hud._watermarkWidth = nil
 	Hud._watermarkTextAlignment = Enum.TextXAlignment.Left
@@ -421,7 +421,7 @@ function Hud.init(hudLayer: Frame)
 	Hud._keybindBody = nil
 	Hud._emptyLabel = nil
 	Hud._keybindDraggable = true
-	Hud._keybindLowercase = true
+	Hud._keybindLowercase = Registry.lowercaseText
 	Hud._keybindRawTitle = "keybinds"
 	Hud._keybindShowTopLine = true
 	Hud._keybindShowMode = true
@@ -441,6 +441,10 @@ function Hud.init(hudLayer: Frame)
 	Hud._widthEpoch += 1
 	table.clear(Hud._textWidthCache)
 	table.clear(Hud._pendingWidthKeys)
+end
+
+function Hud.init(hudLayer: Frame)
+	Hud.reset()
 
 	-- Watermark: passive ambient strip (BgSidebar + 11px Mono TextSecondary) distinct from active KeybindList panel.
 	local watermarkOuter, watermarkInner, watermarkOuterStroke = Common.createSurfaceBox(
@@ -749,7 +753,7 @@ function Hud.configureWatermark(config: Types.WatermarkConfig)
 						Hud._watermarkIcon.Visible = true
 						syncWatermarkPadding()
 					end
-				end)
+				end, Hud._watermarkIcon)
 			end
 		end
 	end

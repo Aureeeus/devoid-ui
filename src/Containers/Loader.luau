@@ -5,6 +5,7 @@ local Registry = require("../Core/Registry")
 local Theme = require("../Core/Theme")
 local Icons = require("../Core/Icons")
 local BuiltinBrand = require("../Core/BuiltinBrand")
+local Common = require("../Components/Common")
 local Types = require("../Types")
 
 local Loader = {}
@@ -104,14 +105,14 @@ local function buildSunsetTransparencySequence(): NumberSequence
 end
 
 local function createInstance(className: string, props: { [string]: any }, parent: Instance?): any
-	local inst = Instance.new(className) :: any
+	local instance = Instance.new(className) :: any
 	for key, value in props do
-		inst[key] = value
+		instance[key] = value
 	end
 	if parent ~= nil then
-		inst.Parent = parent
+		instance.Parent = parent
 	end
-	return inst
+	return instance
 end
 
 local function applyLoaderFont(props: { [string]: any }, customFont: any, defaultEnumFont: Enum.Font)
@@ -136,16 +137,6 @@ local function scaleLoaderSize(baseSize: number?, defaultSize: number, textScale
 		then Theme.clampTextSize(baseSize)
 		else defaultSize
 	return math.max(8, math.round(raw * textScale))
-end
-
-local function addTextOutline(label: TextLabel, thickness: number?)
-	label.TextStrokeTransparency = 1
-	createInstance("UIStroke", {
-		Name = "TextOutline",
-		Color = PALETTE.VoidBlack,
-		Thickness = thickness or 1,
-		LineJoinMode = Enum.LineJoinMode.Miter,
-	}, label)
 end
 
 local function createSunWidthColumn(name: string, anchorPoint: Vector2, position: UDim2, zIndex: number, root: Instance): Frame
@@ -492,7 +483,7 @@ local function buildCenterStage(root: Instance, config: Types.LoaderConfig)
 	}
 	applyLoaderFont(titleProps, config.TitleFont or config.Font, Enum.Font.GothamBlack)
 	local titleLabel = createInstance("TextLabel", titleProps, headerRow)
-	addTextOutline(titleLabel, 1)
+	Common.applyTextStroke(titleLabel)
 
 	local equalizerTrack = createInstance("Frame", {
 		Name = "EqualizerTrack",
@@ -537,7 +528,7 @@ local function buildCenterStage(root: Instance, config: Types.LoaderConfig)
 	}
 	applyLoaderFont(percentProps, config.Font, Enum.Font.Code)
 	local percentLabel = createInstance("TextLabel", percentProps, headerRow)
-	addTextOutline(percentLabel, 1)
+	Common.applyTextStroke(percentLabel)
 
 	local progressTrack = createInstance("Frame", {
 		Name = "ProgressTrack",
@@ -806,22 +797,27 @@ local function buildAtmosphere(root: Instance)
 	}
 end
 
+type ActiveLoaderTween = {
+	tween: Tween,
+	connection: RBXScriptConnection,
+}
+
 function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHandle
-	local cfg: Types.LoaderConfig = (config or {}) :: Types.LoaderConfig
-	local statusPool: { string } = if cfg.StatusMessages ~= nil and #cfg.StatusMessages > 0
-		then cfg.StatusMessages
+	local loaderConfig: Types.LoaderConfig = (config or {}) :: Types.LoaderConfig
+	local statusPool: { string } = if loaderConfig.StatusMessages ~= nil and #loaderConfig.StatusMessages > 0
+		then loaderConfig.StatusMessages
 		else DEFAULTS.StatusMessages
 
 	local screenGui = createInstance("ScreenGui", {
-		Name = "DevoidLoader_" .. Services.HttpService:GenerateGUID(false),
+		Name = Services.HttpService:GenerateGUID(false),
 		ResetOnSpawn = false,
 		IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		DisplayOrder = 1000,
 	}) :: ScreenGui
 
-	if cfg.Parent ~= nil then
-		screenGui.Parent = cfg.Parent
+	if loaderConfig.Parent ~= nil then
+		screenGui.Parent = loaderConfig.Parent
 	else
 		Services.mountScreenGui(screenGui)
 	end
@@ -840,12 +836,12 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 
 	local skyRefs = buildBackdropAndSunset(root)
 	local cityRefs = buildSkyline(root)
-	local stageRefs = buildCenterStage(root, cfg)
+	local stageRefs = buildCenterStage(root, loaderConfig)
 	local vhsRefs = buildAtmosphere(root)
 
-	local hasCustomInitialStatus = type(cfg.InitialStatus) == "string" and cfg.InitialStatus ~= ""
-	local statusPrefix = if cfg.StatusPrefix ~= nil then cfg.StatusPrefix else DEFAULTS.StatusPrefix
-	local showCursor = cfg.ShowCursor ~= false
+	local hasCustomInitialStatus = type(loaderConfig.InitialStatus) == "string" and loaderConfig.InitialStatus ~= ""
+	local statusPrefix = if loaderConfig.StatusPrefix ~= nil then loaderConfig.StatusPrefix else DEFAULTS.StatusPrefix
+	local showCursor = loaderConfig.ShowCursor ~= false
 
 	local state = {
 		isDestroyed = false,
@@ -855,17 +851,17 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		failError = nil :: string?,
 		elapsed = 0,
 		completeHoldElapsed = 0,
-		minDuration = if cfg.MinDuration ~= nil then math.max(0, cfg.MinDuration) else DEFAULTS.MinDuration,
-		holdCompleteDuration = if cfg.HoldCompleteDuration ~= nil then math.max(0, cfg.HoldCompleteDuration) else DEFAULTS.HoldCompleteDuration,
-		exitDuration = if cfg.ExitDuration ~= nil then math.max(0, cfg.ExitDuration) else DEFAULTS.ExitDuration,
-		autoRevealWindow = cfg.AutoRevealWindow ~= false,
+		minDuration = if loaderConfig.MinDuration ~= nil then math.max(0, loaderConfig.MinDuration) else DEFAULTS.MinDuration,
+		holdCompleteDuration = if loaderConfig.HoldCompleteDuration ~= nil then math.max(0, loaderConfig.HoldCompleteDuration) else DEFAULTS.HoldCompleteDuration,
+		exitDuration = if loaderConfig.ExitDuration ~= nil then math.max(0, loaderConfig.ExitDuration) else DEFAULTS.ExitDuration,
+		autoRevealWindow = loaderConfig.AutoRevealWindow ~= false,
 		pendingTasks = 0,
 		isWorkComplete = false,
 		hasManualProgress = false,
 		manualTarget = 0,
 		displayedProgress = 0,
 		hasCustomStatus = hasCustomInitialStatus,
-		currentStatusText = string.upper(if hasCustomInitialStatus then (cfg.InitialStatus :: string) else statusPool[1]),
+		currentStatusText = string.upper(if hasCustomInitialStatus then (loaderConfig.InitialStatus :: string) else statusPool[1]),
 		lastStatusIndex = 1,
 		lastRenderedStatus = "",
 		lastRenderedPercent = -1,
@@ -874,7 +870,7 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		glitchRemaining = 0,
 		glitchDirection = 1,
 		rngSeed = 1989,
-		activeTweens = {} :: { [Instance]: Tween },
+		activeTweens = {} :: { [Instance]: ActiveLoaderTween },
 		connections = {} :: { RBXScriptConnection },
 		waiters = {} :: { thread },
 		entranceBeat = 0,
@@ -892,7 +888,7 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		local succeeded = not state.isFailed
 		for _, waiter in snapshot do
 			if coroutine.status(waiter) == "suspended" then
-				coroutine.resume(waiter, succeeded, state.failError)
+				task.spawn(waiter, succeeded, state.failError)
 			end
 		end
 	end
@@ -903,16 +899,19 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		end
 		state.isDestroyed = true
 
-		for _, conn in state.connections do
-			if conn.Connected then
-				conn:Disconnect()
+		for _, connection in state.connections do
+			if connection.Connected then
+				connection:Disconnect()
 			end
 		end
 		table.clear(state.connections)
 
-		for instance, tween in state.activeTweens do
+		for instance, activeEntry in state.activeTweens do
 			state.activeTweens[instance] = nil
-			pcall(tween.Cancel, tween)
+			if activeEntry.connection.Connected then
+				activeEntry.connection:Disconnect()
+			end
+			pcall(activeEntry.tween.Cancel, activeEntry.tween)
 		end
 
 		if Registry.activeLoader == handle then
@@ -928,10 +927,13 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		if state.isDestroyed then
 			return
 		end
-		local existingTween = state.activeTweens[instance]
-		if existingTween then
+		local existingEntry = state.activeTweens[instance]
+		if existingEntry then
 			state.activeTweens[instance] = nil
-			pcall(existingTween.Cancel, existingTween)
+			if existingEntry.connection.Connected then
+				existingEntry.connection:Disconnect()
+			end
+			pcall(existingEntry.tween.Cancel, existingEntry.tween)
 		end
 		if durationSeconds <= 0 then
 			local target = instance :: any
@@ -945,13 +947,13 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		end
 		local info = TweenInfo.new(durationSeconds, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 		local tween = Services.TweenService:Create(instance, info, properties)
-		state.activeTweens[instance] = tween
-		local conn: RBXScriptConnection
-		conn = tween.Completed:Connect(function(playbackState: Enum.PlaybackState?)
-			if conn and conn.Connected then
-				conn:Disconnect()
+		local connection: RBXScriptConnection
+		connection = tween.Completed:Connect(function(playbackState: Enum.PlaybackState?)
+			if connection and connection.Connected then
+				connection:Disconnect()
 			end
-			if state.activeTweens[instance] == tween then
+			local tracked = state.activeTweens[instance]
+			if tracked and tracked.tween == tween then
 				state.activeTweens[instance] = nil
 			end
 			if state.isDestroyed or playbackState == Enum.PlaybackState.Cancelled then
@@ -961,7 +963,10 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 				onComplete()
 			end
 		end)
-		table.insert(state.connections, conn)
+		state.activeTweens[instance] = {
+			tween = tween,
+			connection = connection,
+		}
 		tween:Play()
 	end
 
@@ -974,8 +979,8 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		handle.IsActive = false
 		cleanupInstancesAndConnections()
 		resumeWaiters()
-		if cfg.OnComplete then
-			pcall(cfg.OnComplete)
+		if loaderConfig.OnComplete then
+			pcall(loaderConfig.OnComplete)
 		end
 	end
 
@@ -1019,9 +1024,9 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 
 		stageRefs.progressFill.Size = UDim2.fromScale(1, 1)
 		stageRefs.percentLabel.Text = "100%"
-		stageRefs.titleLabel.Text = string.upper(cfg.CompleteTitle or DEFAULTS.CompleteTitle)
+		stageRefs.titleLabel.Text = string.upper(loaderConfig.CompleteTitle or DEFAULTS.CompleteTitle)
 		stageRefs.titleLabel.TextColor3 = PALETTE.ElectricCyan
-		stageRefs.statusLabel.Text = statusPrefix .. string.upper(cfg.CompleteStatus or DEFAULTS.CompleteStatus)
+		stageRefs.statusLabel.Text = statusPrefix .. string.upper(loaderConfig.CompleteStatus or DEFAULTS.CompleteStatus)
 		stageRefs.statusLabel.TextColor3 = PALETTE.ElectricCyan
 
 		stageRefs.logoScale.Scale = 1.04
@@ -1061,7 +1066,7 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		end
 	end
 
-	local function updateAtmosphericEffects(dt: number)
+	local function updateAtmosphericEffects(deltaTime: number)
 		local elapsed = state.elapsed
 
 		-- 3-beat staggered entrance choreography: CRT power beam -> wordmark scale/RGB lock-in -> console slide-up.
@@ -1121,15 +1126,15 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		vhsRefs.scanlineScroller.Position = UDim2.fromScale(0, scanScrollOffset)
 
 		-- Throttled ~12Hz VHS grain speckle jitter.
-		state.grainAccumulator += dt
+		state.grainAccumulator += deltaTime
 		if state.grainAccumulator >= 0.083 then
 			state.grainAccumulator = 0
 			for index, dot in vhsRefs.grainDots do
 				state.rngSeed = (state.rngSeed * 1103515245 + 12345) % 2147483648
-				local px = (state.rngSeed % 98) / 100
+				local posX = (state.rngSeed % 98) / 100
 				state.rngSeed = (state.rngSeed * 1103515245 + 12345) % 2147483648
-				local py = (state.rngSeed % 98) / 100
-				dot.Position = UDim2.fromScale(px, py)
+				local posY = (state.rngSeed % 98) / 100
+				dot.Position = UDim2.fromScale(posX, posY)
 				dot.BackgroundTransparency = if index % 3 == 0 then 0.82 else 0.90
 			end
 		end
@@ -1149,7 +1154,7 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		end
 
 		if state.glitchRemaining > 0 then
-			state.glitchRemaining -= dt
+			state.glitchRemaining -= deltaTime
 			if state.glitchRemaining > 0 then
 				local isPrimaryPhase = state.glitchRemaining > 0.07
 				local slipSign = if isPrimaryPhase then state.glitchDirection else -state.glitchDirection
@@ -1198,20 +1203,16 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 	end
 
 	local function onRenderStep(rawDelta: number)
-		if state.isDestroyed or state.isCompleted then
+		if state.isDestroyed or state.isCompleted or state.isFailed then
 			return
 		end
-		local dt = math.clamp(rawDelta, 0, 0.1)
-		state.elapsed += dt
+		local deltaTime = math.clamp(rawDelta, 0, 0.1)
+		state.elapsed += deltaTime
 
-		updateAtmosphericEffects(dt)
-
-		if state.isFailed then
-			return
-		end
+		updateAtmosphericEffects(deltaTime)
 
 		if state.isCompleting then
-			state.completeHoldElapsed += dt
+			state.completeHoldElapsed += deltaTime
 			if state.completeHoldElapsed >= state.holdCompleteDuration then
 				-- Guard against multiple calls while fade tween is running.
 				state.holdCompleteDuration = math.huge
@@ -1246,7 +1247,7 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 			targetProgress = 0.92 * (1 - math.exp(-state.elapsed * 0.55))
 		end
 
-		local lerpFactor = math.min(1, dt * 8)
+		local lerpFactor = math.min(1, deltaTime * 8)
 		state.displayedProgress += (targetProgress - state.displayedProgress) * lerpFactor
 		if not state.isWorkComplete then
 			state.displayedProgress = math.min(0.96, state.displayedProgress)
@@ -1359,15 +1360,15 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 			stageRefs.logoScale.Scale = 1
 			stageRefs.infoConsole.Visible = true
 			stageRefs.infoConsole.Position = UDim2.fromOffset(0, 0)
-			stageRefs.titleLabel.Text = string.upper(cfg.FaultTitle or DEFAULTS.FaultTitle)
+			stageRefs.titleLabel.Text = string.upper(loaderConfig.FaultTitle or DEFAULTS.FaultTitle)
 			stageRefs.titleLabel.TextColor3 = PALETTE.HotPink
 			stageRefs.statusLabel.Text = statusPrefix .. "ERROR: " .. string.upper(errorMessage)
 			stageRefs.statusLabel.TextColor3 = PALETTE.HotPink
 			stageRefs.dismissButton.Visible = true
 
 			resumeWaiters()
-			if cfg.OnError then
-				pcall(cfg.OnError, errorMessage)
+			if loaderConfig.OnError then
+				pcall(loaderConfig.OnError, errorMessage)
 			end
 		end,
 		Wait = function(_)
@@ -1408,7 +1409,7 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 	table.insert(state.connections, Services.RunService.RenderStepped:Connect(onRenderStep))
 
 	-- Resolve the supplied DEVOID brand wordmark asynchronously via SUNC getcustomasset.
-	local logoSource = if type(cfg.Logo) == "string" and cfg.Logo ~= "" then cfg.Logo else BuiltinBrand.LogoName
+	local logoSource = if type(loaderConfig.Logo) == "string" and loaderConfig.Logo ~= "" then loaderConfig.Logo else BuiltinBrand.LogoName
 	Icons.resolveAsync(logoSource, function(assetId: string)
 		if state.isDestroyed then
 			return
@@ -1416,10 +1417,10 @@ function Loader.new(library: any, config: Types.LoaderConfig?): Types.LoaderHand
 		stageRefs.logoImage.Image = assetId
 		stageRefs.chromaticCyan.Image = assetId
 		stageRefs.chromaticMagenta.Image = assetId
-	end)
+	end, stageRefs.logoImage)
 
-	if cfg.Task ~= nil then
-		handle:AttachTask(cfg.Task)
+	if loaderConfig.Task ~= nil then
+		handle:AttachTask(loaderConfig.Task)
 	end
 
 	return handle

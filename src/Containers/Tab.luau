@@ -103,7 +103,6 @@ function Tab.new(
 		BackgroundTransparency = 1,
 		Text = displayTabName,
 		TextSize = 11,
-		FontFace = Theme.Fonts.PrimaryMedium,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Visible = displayTabName ~= "",
@@ -111,8 +110,7 @@ function Tab.new(
 		Parent = contentStack,
 	}, {
 		TextColor3 = "TextSecondary",
-	}) :: TextLabel
-	Theme.registerFont(navTitle, "PrimaryMedium")
+	}, "PrimaryMedium") :: TextLabel
 
 	local lastNavTitleHeight = -1
 	local function syncNavTitleHeight()
@@ -237,7 +235,7 @@ function Tab.new(
 		iconImage.Image = assetId
 		iconImage.Visible = true
 		glyphLabel.Visible = false
-	end)
+	end, iconImage)
 
 	function tabObject:SetTileMetrics(tileHeight: number, iconSize: number)
 		navButton.Size = UDim2.new(1, 0, 0, tileHeight)
