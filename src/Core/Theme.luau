@@ -130,6 +130,10 @@ local function linearizeChannel(channel: number): number
 	return ((channel + 0.055) / 1.055) ^ 2.4
 end
 
+local roleSizeMap = DEFAULT_ROLE_SIZES :: { [string]: number }
+local currentRoleSizes = Theme.RoleSizes :: { [string]: number }
+local fontPackMap = Theme.Fonts :: { [string]: Font }
+
 function Theme.getColor(tokenName: string): Color3
 	if tokenName == "AccentDark" then
 		return Theme.getDarkerColor(Theme.Current.AccentPrimary)
@@ -140,7 +144,7 @@ function Theme.getColor(tokenName: string): Color3
 		end
 		return canvas:Lerp(COLOR_BLACK, 0.55)
 	end
-	local color = (Theme.Current :: any)[tokenName]
+	local color = (Theme.Current :: { [string]: Color3 })[tokenName]
 	if color ~= nil then
 		return color
 	end
@@ -162,7 +166,7 @@ function Theme.getContrastingTextColor(color: Color3): Color3
 end
 
 function Theme.getSurfaceValue(tokenName: string): number
-	local value = (Theme.CurrentSurface :: any)[tokenName]
+	local value = (Theme.CurrentSurface :: { [string]: number })[tokenName]
 	if type(value) == "number" then
 		return value
 	end
@@ -293,18 +297,36 @@ function Theme.unbindSurface(instance: Instance)
 	Registry.surfaceBindings[instance] = nil
 end
 
-local function isBindingAlive(instance: Instance): boolean
-	local screenGui = Registry.screenGui
-	if screenGui then
-		return instance == screenGui or instance:IsDescendantOf(screenGui)
+local function addToRoleIndex(
+	roleIndex: { [string]: { [Instance]: boolean } },
+	roleName: string,
+	instance: Instance
+)
+	local bucket = roleIndex[roleName]
+	if bucket == nil then
+		bucket = {}
+		roleIndex[roleName] = bucket
 	end
-	return instance.Parent ~= nil
+	bucket[instance] = true
 end
 
-local function sweepDeadBindings(bindings: { [Instance]: any }, deadList: { Instance })
-	for _, deadInstance in deadList do
-		bindings[deadInstance] = nil
+local function removeFromRoleIndex(
+	roleIndex: { [string]: { [Instance]: boolean } },
+	roleName: string,
+	instance: Instance
+)
+	local bucket = roleIndex[roleName]
+	if bucket == nil then
+		return
 	end
+	bucket[instance] = nil
+	if next(bucket) == nil then
+		roleIndex[roleName] = nil
+	end
+end
+
+local function isBindingAlive(instance: Instance): boolean
+	return instance.Parent ~= nil
 end
 
 function Theme.unbindInstance(instance: Instance)
@@ -317,8 +339,18 @@ function Theme.unbindInstance(instance: Instance)
 		Registry.themeBindings[instance] = nil
 	end
 	Theme.unbindSurface(instance)
-	Registry.fontBindings[instance] = nil
-	Registry.textSizeBindings[instance] = nil
+	local fontRole = Registry.fontBindings[instance]
+	if fontRole ~= nil then
+		removeFromRoleIndex(Registry.fontRoleIndex, fontRole, instance)
+		Registry.fontBindings[instance] = nil
+	end
+	local sizeBinding = Registry.textSizeBindings[instance]
+	if sizeBinding ~= nil then
+		if sizeBinding.role ~= nil and sizeBinding.override == nil then
+			removeFromRoleIndex(Registry.textSizeRoleIndex, sizeBinding.role, instance)
+		end
+		Registry.textSizeBindings[instance] = nil
+	end
 	Registry.textLayoutCallbacks[instance] = nil
 end
 
@@ -447,10 +479,27 @@ function Theme.registerTextLayoutCallback(key: any, callback: () -> ())
 end
 
 local function resolveTextRole(baseSize: number, explicitRole: string?): string?
-	if explicitRole ~= nil and (DEFAULT_ROLE_SIZES :: any)[explicitRole] ~= nil then
+	if explicitRole ~= nil and roleSizeMap[explicitRole] ~= nil then
 		return explicitRole
 	end
 	return BASE_SIZE_TO_ROLE[baseSize]
+end
+
+local function syncTextSizeRoleIndex(
+	instance: Instance,
+	oldRole: string?,
+	oldOverride: number?,
+	newRole: string?,
+	newOverride: number?
+)
+	local wasIndexed = oldRole ~= nil and oldOverride == nil
+	local shouldIndex = newRole ~= nil and newOverride == nil
+	if wasIndexed and (not shouldIndex or oldRole ~= newRole) then
+		removeFromRoleIndex(Registry.textSizeRoleIndex, oldRole :: string, instance)
+	end
+	if shouldIndex and (not wasIndexed or oldRole ~= newRole) then
+		addToRoleIndex(Registry.textSizeRoleIndex, newRole :: string, instance)
+	end
 end
 
 function Theme.getScaledTextSize(baseSize: number, role: string?, override: number?): number
@@ -460,7 +509,7 @@ function Theme.getScaledTextSize(baseSize: number, role: string?, override: numb
 	else
 		local resolvedRole = resolveTextRole(baseSize, role)
 		if resolvedRole ~= nil then
-			resolvedBase = (Theme.RoleSizes :: any)[resolvedRole]
+			resolvedBase = currentRoleSizes[resolvedRole]
 		end
 	end
 	return math.max(MIN_TEXT_SIZE, math.round(resolvedBase * Theme.TextScale))
@@ -470,16 +519,25 @@ function Theme.registerTextSize(instance: Instance, baseSize: number, role: stri
 	if type(baseSize) ~= "number" or baseSize ~= baseSize then
 		return
 	end
+	local previous = Registry.textSizeBindings[instance]
 	local resolvedRole = resolveTextRole(baseSize, role)
 	local sanitizedOverride = if type(override) == "number" and override == override
 		then Theme.clampTextSize(override)
 		else nil
+	syncTextSizeRoleIndex(
+		instance,
+		if previous then previous.role else nil,
+		if previous then previous.override else nil,
+		resolvedRole,
+		sanitizedOverride
+	)
 	Registry.textSizeBindings[instance] = {
 		baseSize = baseSize,
 		role = resolvedRole,
 		override = sanitizedOverride,
 	}
-	;(instance :: any).TextSize = Theme.getScaledTextSize(baseSize, resolvedRole, sanitizedOverride)
+	local target = instance :: any
+	target.TextSize = Theme.getScaledTextSize(baseSize, resolvedRole, sanitizedOverride)
 end
 
 function Theme.setInstanceTextSize(instance: Instance, size: number?, suppressLayoutBroadcast: boolean?): boolean
@@ -488,10 +546,15 @@ function Theme.setInstanceTextSize(instance: Instance, size: number?, suppressLa
 		if existing == nil or existing.override == nil then
 			return true
 		end
+		syncTextSizeRoleIndex(instance, existing.role, existing.override, existing.role, nil)
 		existing.override = nil
-		;(instance :: any).TextSize = Theme.getScaledTextSize(existing.baseSize, existing.role, nil)
+		local target = instance :: any
+		target.TextSize = Theme.getScaledTextSize(existing.baseSize, existing.role, nil)
 		if not suppressLayoutBroadcast then
-			notifyTextLayoutCallbacks()
+			local callback = Registry.textLayoutCallbacks[instance]
+			if callback ~= nil then
+				callback()
+			end
 		end
 		return true
 	end
@@ -510,11 +573,16 @@ function Theme.setInstanceTextSize(instance: Instance, size: number?, suppressLa
 		if existing.override == clamped then
 			return true
 		end
+		syncTextSizeRoleIndex(instance, existing.role, existing.override, existing.role, clamped)
 		existing.override = clamped
 	end
-	;(instance :: any).TextSize = Theme.getScaledTextSize(existing.baseSize, existing.role, clamped)
+	local target = instance :: any
+	target.TextSize = Theme.getScaledTextSize(existing.baseSize, existing.role, clamped)
 	if not suppressLayoutBroadcast then
-		notifyTextLayoutCallbacks()
+		local callback = Registry.textLayoutCallbacks[instance]
+		if callback ~= nil then
+			callback()
+		end
 	end
 	return true
 end
@@ -522,20 +590,37 @@ end
 function Theme.refreshTextSizes(dirtyRoles: { [string]: boolean }?)
 	local deadInstances: { Instance } = {}
 	local updatedAny = false
-	for instance, binding in Registry.textSizeBindings do
-		if not isBindingAlive(instance) then
-			table.insert(deadInstances, instance)
-			continue
-		end
-		if dirtyRoles ~= nil then
-			if binding.override ~= nil or binding.role == nil or not dirtyRoles[binding.role] then
+	if dirtyRoles ~= nil then
+		for roleName in dirtyRoles do
+			local bucket = Registry.textSizeRoleIndex[roleName]
+			if bucket == nil then
 				continue
 			end
+			for instance in bucket do
+				if not isBindingAlive(instance) then
+					table.insert(deadInstances, instance)
+					continue
+				end
+				local binding = Registry.textSizeBindings[instance]
+				if binding ~= nil and binding.override == nil then
+					local target = instance :: any
+					target.TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, nil)
+					updatedAny = true
+				end
+			end
 		end
-		;(instance :: any).TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, binding.override)
-		updatedAny = true
+	else
+		for instance, binding in Registry.textSizeBindings do
+			if not isBindingAlive(instance) then
+				table.insert(deadInstances, instance)
+				continue
+			end
+			local target = instance :: any
+			target.TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, binding.override)
+			updatedAny = true
+		end
 	end
-	sweepDeadBindings(Registry.textSizeBindings, deadInstances)
+	Theme.unbindInstances(deadInstances)
 	if updatedAny then
 		notifyTextLayoutCallbacks()
 	end
@@ -560,12 +645,13 @@ function Theme.setFontSizes(sizes: Types.TextSizeConfig): boolean
 	end
 	local dirtyRoles: { [string]: boolean } = {}
 	local changed = false
-	for roleName in DEFAULT_ROLE_SIZES :: { [string]: number } do
-		local rawValue = (sizes :: any)[roleName]
+	local inputMap = sizes :: { [string]: number? }
+	for roleName in roleSizeMap do
+		local rawValue = inputMap[roleName]
 		if type(rawValue) == "number" and rawValue == rawValue then
 			local clamped = Theme.clampTextSize(rawValue)
-			if (Theme.RoleSizes :: any)[roleName] ~= clamped then
-				(Theme.RoleSizes :: any)[roleName] = clamped
+			if currentRoleSizes[roleName] ~= clamped then
+				currentRoleSizes[roleName] = clamped
 				dirtyRoles[roleName] = true
 				changed = true
 			end
@@ -579,33 +665,62 @@ end
 
 function Theme.resetTextSizes()
 	Theme.TextScale = 1
-	for roleName, defaultVal in DEFAULT_ROLE_SIZES do
-		(Theme.RoleSizes :: any)[roleName] = defaultVal
+	for roleName, defaultVal in roleSizeMap do
+		currentRoleSizes[roleName] = defaultVal
 	end
+end
+
+local function setFontBinding(instance: Instance, role: string)
+	local previousRole = Registry.fontBindings[instance]
+	if previousRole ~= nil and previousRole ~= role then
+		removeFromRoleIndex(Registry.fontRoleIndex, previousRole, instance)
+	end
+	Registry.fontBindings[instance] = role
+	addToRoleIndex(Registry.fontRoleIndex, role, instance)
 end
 
 function Theme.registerFont(instance: Instance, role: string)
-	local fontFace = (Theme.Fonts :: any)[role]
+	local fontFace = fontPackMap[role]
 	if fontFace == nil then
 		return
 	end
-	Registry.fontBindings[instance] = role
-	;(instance :: any).FontFace = fontFace
+	setFontBinding(instance, role)
+	local target = instance :: any
+	target.FontFace = fontFace
 end
 
-function Theme.refreshFonts()
+function Theme.refreshFonts(dirtyRoles: { [string]: boolean }?)
 	local deadInstances: { Instance } = {}
-	for instance, role in Registry.fontBindings do
-		if not isBindingAlive(instance) then
-			table.insert(deadInstances, instance)
-			continue
+	if dirtyRoles ~= nil then
+		for roleName in dirtyRoles do
+			local bucket = Registry.fontRoleIndex[roleName]
+			local fontFace = fontPackMap[roleName]
+			if bucket == nil or fontFace == nil then
+				continue
+			end
+			for instance in bucket do
+				if not isBindingAlive(instance) then
+					table.insert(deadInstances, instance)
+					continue
+				end
+				local target = instance :: any
+				target.FontFace = fontFace
+			end
 		end
-		local fontFace = (Theme.Fonts :: any)[role]
-		if fontFace ~= nil then
-			(instance :: any).FontFace = fontFace
+	else
+		for instance, role in Registry.fontBindings do
+			if not isBindingAlive(instance) then
+				table.insert(deadInstances, instance)
+				continue
+			end
+			local fontFace = fontPackMap[role]
+			if fontFace ~= nil then
+				local target = instance :: any
+				target.FontFace = fontFace
+			end
 		end
 	end
-	sweepDeadBindings(Registry.fontBindings, deadInstances)
+	Theme.unbindInstances(deadInstances)
 	notifyTextLayoutCallbacks()
 end
 
@@ -693,7 +808,11 @@ function Theme.setFont(fontSpec: string | Enum.Font | Font | Types.FontPackInput
 	Theme.Fonts.PrimaryBold = pack.PrimaryBold
 	Theme.CurrentFontName = resolvedName or "custom"
 	rebuildFontLookup()
-	Theme.refreshFonts()
+	Theme.refreshFonts({
+		Primary = true,
+		PrimaryMedium = true,
+		PrimaryBold = true,
+	})
 	return true
 end
 
@@ -704,7 +823,7 @@ function Theme.setMonoFont(fontSpec: string | Enum.Font | Font): boolean
 	end
 	Theme.Fonts.Mono = pack.Primary
 	rebuildFontLookup()
-	Theme.refreshFonts()
+	Theme.refreshFonts({ Mono = true })
 	return true
 end
 
@@ -724,18 +843,30 @@ function Theme.registerFontPreset(name: string, fontSpec: Enum.Font | Font | Typ
 	return true
 end
 
-function Theme.create(className: string, properties: { [string]: any }, tokenMap: { [string]: string }?): Instance
+function Theme.create(
+	className: string,
+	properties: { [string]: any },
+	tokenMap: { [string]: string }?,
+	fontRole: Types.FontRole?
+): Instance
 	local instance = Instance.new(className)
+	local target = instance :: any
 	for propertyName, value in properties do
 		if propertyName ~= "Parent" then
-			(instance :: any)[propertyName] = value
+			target[propertyName] = value
 		end
 	end
 
-	if properties.FontFace ~= nil then
+	if fontRole ~= nil then
+		local roleFont = fontPackMap[fontRole]
+		if roleFont ~= nil then
+			target.FontFace = roleFont
+			setFontBinding(instance, fontRole)
+		end
+	elseif properties.FontFace ~= nil then
 		local role = Theme._fontToRole[properties.FontFace]
 		if role then
-			Registry.fontBindings[instance] = role
+			setFontBinding(instance, role)
 		end
 	end
 
@@ -794,7 +925,7 @@ function Theme.applyPreset(presetName: string): boolean
 	end
 
 	Theme.CurrentPresetName = key
-	local currentTheme = Theme.Current :: any
+	local currentTheme = Theme.Current :: { [string]: Color3 }
 	local dirtyThemeTokens: { [string]: boolean } = {}
 	local hasDirtyTheme = false
 	for tokenName, colorValue in preset do
@@ -806,7 +937,7 @@ function Theme.applyPreset(presetName: string): boolean
 		end
 	end
 
-	local currentSurface = Theme.CurrentSurface :: any
+	local currentSurface = Theme.CurrentSurface :: { [string]: number }
 	local dirtySurfaceTokens: { [string]: boolean } = {}
 	local hasDirtySurface = false
 	local blurChanged = false
@@ -835,7 +966,7 @@ function Theme.applyPreset(presetName: string): boolean
 end
 
 function Theme.setToken(tokenName: string, colorValue: Color3)
-	local currentTheme = Theme.Current :: any
+	local currentTheme = Theme.Current :: { [string]: Color3 }
 	local existing = currentTheme[tokenName]
 	if existing ~= nil and colorsEqual(existing, colorValue) then
 		return
@@ -845,7 +976,7 @@ function Theme.setToken(tokenName: string, colorValue: Color3)
 end
 
 function Theme.setTokens(tokenUpdates: { [string]: Color3 })
-	local currentTheme = Theme.Current :: any
+	local currentTheme = Theme.Current :: { [string]: Color3 }
 	local dirtyTokens: { [string]: boolean } = {}
 	local hasDirty = false
 	for tokenName, colorValue in tokenUpdates do

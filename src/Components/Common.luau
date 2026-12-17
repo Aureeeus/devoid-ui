@@ -36,22 +36,6 @@ local HEADER_RIGHT_RULE_TRANSPARENCY = NumberSequence.new({
 	NumberSequenceKeypoint.new(1, 1),
 })
 
-local tweenInfoCache: { [string]: TweenInfo } = {}
-
-local function getCachedTweenInfo(
-	durationSeconds: number,
-	easingStyle: Enum.EasingStyle,
-	easingDirection: Enum.EasingDirection
-): TweenInfo
-	local cacheKey = string.format("%.3f_%s_%s", durationSeconds, easingStyle.Name, easingDirection.Name)
-	local cached = tweenInfoCache[cacheKey]
-	if not cached then
-		cached = TweenInfo.new(durationSeconds, easingStyle, easingDirection)
-		tweenInfoCache[cacheKey] = cached
-	end
-	return cached
-end
-
 function Common.tween(
 	instance: Instance,
 	durationSeconds: number,
@@ -73,7 +57,7 @@ function Common.tween(
 		return
 	end
 
-	local tweenInfo = getCachedTweenInfo(
+	local tweenInfo = TweenInfo.new(
 		durationSeconds,
 		easingStyle or Enum.EasingStyle.Quint,
 		easingDirection or Enum.EasingDirection.Out
@@ -446,9 +430,8 @@ function Common.createHeaderRule(
 			Parent = header,
 		}, {
 			TextColor3 = "TextPrimary",
-		}) :: TextLabel
+		}, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium") :: TextLabel
 		Common.applyTextStroke(titleLabel)
-		Theme.registerFont(titleLabel, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium")
 
 		local rightRule = Theme.create("Frame", {
 			Name = "HeaderRuleRight",
@@ -558,9 +541,8 @@ function Common.createHeaderRule(
 		Parent = header,
 	}, {
 		TextColor3 = "TextPrimary",
-	}) :: TextLabel
+	}, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium") :: TextLabel
 	Common.applyTextStroke(titleLabel)
-	Theme.registerFont(titleLabel, if headerOptions.Bold then "PrimaryBold" else "PrimaryMedium")
 
 	local rightRule = Theme.create("Frame", {
 		Name = "HeaderRuleRight",
@@ -614,12 +596,30 @@ function Common.formatKeyName(input: Enum.KeyCode | Enum.UserInputType | string)
 	return KEY_DISPLAY_NAMES[rawName] or string.lower(rawName)
 end
 
+export type PreparedQueryTerm = {
+	text: string,
+	length: number,
+	maxEdits: number,
+	bytes: { number },
+}
+
+export type PreparedSearchQuery = {
+	normalized: string,
+	isMultiWord: boolean,
+	terms: { PreparedQueryTerm },
+}
+
 local fuzzyBuffers = {
 	prevPrevRow = {} :: { number },
 	prevRow = {} :: { number },
 	currRow = {} :: { number },
-	queryBytes = {} :: { number },
-	queryTokens = {} :: { string },
+}
+
+local preparedTermPool: { PreparedQueryTerm } = {}
+local preparedQueryBuffer: PreparedSearchQuery = {
+	normalized = "",
+	isMultiWord = false,
+	terms = {},
 }
 
 local FUZZY_INF_COST = 999999
@@ -631,6 +631,37 @@ local function resolveMaxFuzzyEdits(queryLength: number): number
 		return 1
 	end
 	return 2
+end
+
+local function populatePreparedTerm(termIndex: number, termText: string): PreparedQueryTerm
+	local slot = preparedTermPool[termIndex]
+	if slot == nil then
+		slot = {
+			text = "",
+			length = 0,
+			maxEdits = 0,
+			bytes = {},
+		}
+		preparedTermPool[termIndex] = slot
+	end
+	local termLength = #termText
+	slot.text = termText
+	slot.length = termLength
+	slot.maxEdits = resolveMaxFuzzyEdits(termLength)
+	local byteBuffer = slot.bytes
+	for index = 1, termLength do
+		byteBuffer[index] = string.byte(termText, index)
+	end
+	return slot
+end
+
+local function scoreDirectMatch(fullLowerText: string, matchStart: number): number
+	if matchStart == 1 then
+		return 0
+	end
+	local prevByte = string.byte(fullLowerText, matchStart - 1)
+	local isWordBoundary = prevByte == 32 or prevByte == 95 or prevByte == 45 or prevByte == 47
+	return if isWordBoundary then 0.2 else 0.5
 end
 
 local function computeBoundedDamerauScore(
@@ -722,35 +753,13 @@ local function computeBoundedDamerauScore(
 	return nil
 end
 
-local function matchSingleQueryTerm(
-	term: string,
-	fullLowerText: string,
-	wordTokens: { string }
-): number?
-	local matchStart = string.find(fullLowerText, term, 1, true)
-	if matchStart ~= nil then
-		if matchStart == 1 then
-			return 0
-		end
-		local prevByte = string.byte(fullLowerText, matchStart - 1)
-		local isWordBoundary = prevByte == 32 or prevByte == 95 or prevByte == 45 or prevByte == 47
-		return if isWordBoundary then 0.2 else 0.5
-	end
-
-	local termLength = #term
-	local maxEdits = resolveMaxFuzzyEdits(termLength)
-	if maxEdits == 0 then
+local function fuzzyScorePreparedTerm(term: PreparedQueryTerm, wordTokens: { string }): number?
+	if term.maxEdits == 0 then
 		return nil
 	end
-
-	local queryBytes = fuzzyBuffers.queryBytes
-	for index = 1, termLength do
-		queryBytes[index] = string.byte(term, index)
-	end
-
 	local bestFuzzyScore: number? = nil
 	for _, token in wordTokens do
-		local tokenDistance = computeBoundedDamerauScore(queryBytes, termLength, token, maxEdits)
+		local tokenDistance = computeBoundedDamerauScore(term.bytes, term.length, token, term.maxEdits)
 		if tokenDistance ~= nil then
 			local score = 1 + tokenDistance
 			if bestFuzzyScore == nil or score < bestFuzzyScore then
@@ -759,6 +768,114 @@ local function matchSingleQueryTerm(
 		end
 	end
 	return bestFuzzyScore
+end
+
+local function matchesPreparedTerm(
+	term: PreparedQueryTerm,
+	fullLowerText: string,
+	wordTokens: { string }
+): boolean
+	if string.find(fullLowerText, term.text, 1, true) ~= nil then
+		return true
+	end
+	if term.maxEdits == 0 then
+		return false
+	end
+	for _, token in wordTokens do
+		if computeBoundedDamerauScore(term.bytes, term.length, token, term.maxEdits) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+-- Reuses a shared synchronous query buffer so filtering N entries incurs zero O(N*M) allocations.
+function Common.prepareSearchQuery(rawQuery: string): PreparedSearchQuery
+	local normalized = string.lower((string.gsub(rawQuery, "^%s*(.-)%s*$", "%1")))
+	local terms = preparedQueryBuffer.terms
+	table.clear(terms)
+	preparedQueryBuffer.normalized = normalized
+
+	if normalized == "" then
+		preparedQueryBuffer.isMultiWord = false
+		return preparedQueryBuffer
+	end
+
+	if string.find(normalized, " ", 1, true) == nil then
+		preparedQueryBuffer.isMultiWord = false
+		terms[1] = populatePreparedTerm(1, normalized)
+		return preparedQueryBuffer
+	end
+
+	preparedQueryBuffer.isMultiWord = true
+	local count = 0
+	for termText in string.gmatch(normalized, "%S+") do
+		count += 1
+		terms[count] = populatePreparedTerm(count, termText)
+	end
+	return preparedQueryBuffer
+end
+
+function Common.matchesPreparedSearch(
+	prepared: PreparedSearchQuery,
+	fullLowerText: string,
+	wordTokens: { string }
+): boolean
+	if prepared.normalized == "" then
+		return true
+	end
+	local terms = prepared.terms
+	if not prepared.isMultiWord then
+		return matchesPreparedTerm(terms[1], fullLowerText, wordTokens)
+	end
+	if string.find(fullLowerText, prepared.normalized, 1, true) ~= nil then
+		return true
+	end
+	for _, term in terms do
+		if not matchesPreparedTerm(term, fullLowerText, wordTokens) then
+			return false
+		end
+	end
+	return true
+end
+
+function Common.scorePreparedSearch(
+	prepared: PreparedSearchQuery,
+	fullLowerText: string,
+	wordTokens: { string }
+): number?
+	if prepared.normalized == "" then
+		return 0
+	end
+
+	local directStart = string.find(fullLowerText, prepared.normalized, 1, true)
+	if directStart ~= nil then
+		return scoreDirectMatch(fullLowerText, directStart)
+	end
+
+	local terms = prepared.terms
+	if not prepared.isMultiWord then
+		return fuzzyScorePreparedTerm(terms[1], wordTokens)
+	end
+	if #terms == 0 then
+		return nil
+	end
+
+	local totalScore = 0
+	for _, term in terms do
+		local matchStart = string.find(fullLowerText, term.text, 1, true)
+		local termScore: number?
+		if matchStart ~= nil then
+			termScore = scoreDirectMatch(fullLowerText, matchStart)
+		else
+			termScore = fuzzyScorePreparedTerm(term, wordTokens)
+		end
+		if termScore == nil then
+			return nil
+		end
+		totalScore += termScore
+	end
+	return totalScore / #terms
 end
 
 function Common.tokenizeWords(text: string): { string }
@@ -774,45 +891,14 @@ function Common.scoreSearchMatch(
 	fullLowerText: string,
 	wordTokens: { string }
 ): number?
-	if normalizedQuery == "" then
-		return 0
-	end
-
-	local directStart = string.find(fullLowerText, normalizedQuery, 1, true)
-	if directStart ~= nil then
-		if directStart == 1 then
-			return 0
-		end
-		local prevByte = string.byte(fullLowerText, directStart - 1)
-		local isWordBoundary = prevByte == 32 or prevByte == 95 or prevByte == 45 or prevByte == 47
-		return if isWordBoundary then 0.2 else 0.5
-	end
-
-	if string.find(normalizedQuery, " ", 1, true) == nil then
-		return matchSingleQueryTerm(normalizedQuery, fullLowerText, wordTokens)
-	end
-
-	local queryTokens = fuzzyBuffers.queryTokens
-	table.clear(queryTokens)
-	for term in string.gmatch(normalizedQuery, "%S+") do
-		table.insert(queryTokens, term)
-	end
-	if #queryTokens == 0 then
-		return nil
-	end
-
-	local totalScore = 0
-	for _, term in queryTokens do
-		local termScore = matchSingleQueryTerm(term, fullLowerText, wordTokens)
-		if termScore == nil then
-			return nil
-		end
-		totalScore += termScore
-	end
-	return totalScore / #queryTokens
+	return Common.scorePreparedSearch(Common.prepareSearchQuery(normalizedQuery), fullLowerText, wordTokens)
 end
 
 function Common.getViewportSize(guiObject: Instance?): Vector2?
+	if Registry.viewportSize ~= nil and Registry.viewportSize.X > 0 and Registry.viewportSize.Y > 0 then
+		return Registry.viewportSize
+	end
+
 	local current: Instance? = guiObject
 	while current ~= nil do
 		if current.ClassName == "ScreenGui" then
@@ -919,7 +1005,7 @@ function Common.makeDraggable(
 		local dragStartX = input.Position.X
 		local dragStartY = input.Position.Y
 		local startPosition = targetFrame.Position
-		Registry.activeDrag = function(pointerX: number, pointerY: number)
+		Registry.beginDrag(targetFrame, function(pointerX: number, pointerY: number)
 			local candidate = UDim2.new(
 				startPosition.X.Scale,
 				startPosition.X.Offset + (pointerX - dragStartX),
@@ -936,7 +1022,7 @@ function Common.makeDraggable(
 			if onDragged then
 				onDragged()
 			end
-		end
+		end)
 	end)
 end
 
