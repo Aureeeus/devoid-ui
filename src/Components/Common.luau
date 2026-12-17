@@ -417,7 +417,7 @@ end
 
 -- Matches Groupbox notched-header top clearance so side-by-side Groupbox and Tabbox surfaces align on the same Y baseline.
 function Common.computeGroupTopPadding(headerTextSize: number?): number
-	local resolvedTextSize = headerTextSize or Theme.getScaledTextSize(14, "Header")
+	local resolvedTextSize = headerTextSize or Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
 	local headerHeight = Common.computeLineHeight(resolvedTextSize, 4, 18)
 	return math.max(8, math.floor(headerHeight / 2) - 1)
 end

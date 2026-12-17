@@ -21,7 +21,7 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 	)
 
 	local _, headerTitle = Common.createHeaderRule(boxInner, displayTitle, "BgSurface", Registry.zLayers.Base + 3, {
-		TextSize = 14,
+		TextSize = Theme.DefaultRoleSizes.Header,
 		Height = 18,
 		TitleHeight = 18,
 		Bold = true,

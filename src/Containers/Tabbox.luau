@@ -30,7 +30,7 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 	local tabStrip = Theme.create("Frame", {
 		Name = "TabStrip",
 		Position = UDim2.fromOffset(2, headerTopOffset),
-		Size = UDim2.new(1, -4, 0, 20),
+		Size = UDim2.new(1, -4, 0, 22),
 		BackgroundTransparency = 1,
 		ZIndex = Registry.zLayers.Base + 2,
 		Parent = boxInner,
@@ -53,7 +53,7 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 			boxPadding.PaddingTop = UDim.new(0, nextTopPadding)
 		end
 
-		local maxTextSize = 12
+		local maxTextSize = if #subtabOrder > 0 then 0 else Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
 		for _, subtab in subtabOrder do
 			if subtab.HeaderButton.TextSize > maxTextSize then
 				maxTextSize = subtab.HeaderButton.TextSize
@@ -92,14 +92,14 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 			AutoButtonColor = false,
 			BorderSizePixel = 0,
 			Text = displayName,
-			TextSize = 12,
-			FontFace = Theme.Fonts.Primary,
+			TextSize = Theme.DefaultRoleSizes.Header,
+			TextTruncate = Enum.TextTruncate.AtEnd,
 			ZIndex = Registry.zLayers.Base + 3,
 			Parent = tabStrip,
 		}, {
 			BackgroundColor3 = "BgElevated",
 			TextColor3 = "TextSecondary",
-		}) :: TextButton
+		}, "Primary") :: TextButton
 		Common.applyTextStroke(headerButton)
 		Theme.create("UIFlexItem", {
 			FlexMode = Enum.UIFlexMode.Fill,
