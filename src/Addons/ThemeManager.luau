@@ -14,17 +14,22 @@ function ThemeManager:SetLibrary(library: any)
 	self.Library = library
 end
 
+function ThemeManager:GetThemesFolder(): string
+	local rootFolder = Services.normalizeRelativePath(self.Folder)
+	return if rootFolder ~= "" then (rootFolder .. "/themes") else "themes"
+end
+
 function ThemeManager:SetFolder(folderPath: string)
-	self.Folder = folderPath
+	self.Folder = Services.normalizeRelativePath(folderPath)
 	self:BuildFolderTree()
 end
 
 function ThemeManager:BuildFolderTree()
-	Services.FileSystem.ensureFolderTree(tostring(self.Folder) .. "/themes")
+	Services.FileSystem.ensureFolderTree(self:GetThemesFolder())
 end
 
 function ThemeManager:RefreshThemeList(): { string }
-	return Services.FileSystem.listJsonNames(tostring(self.Folder) .. "/themes")
+	return Services.FileSystem.listJsonNames(self:GetThemesFolder())
 end
 
 function ThemeManager:GetPresetNames(): { string }
@@ -139,7 +144,7 @@ function ThemeManager:SaveCustomTheme(themeName: string): (boolean, string?)
 		return false, "Failed to encode theme JSON"
 	end
 	local writeOk, writeErr = Services.FileSystem.safeWriteFile(
-		string.format("%s/themes/%s.json", self.Folder, cleaned),
+		string.format("%s/%s.json", self:GetThemesFolder(), cleaned),
 		json
 	)
 	if not writeOk then
@@ -152,7 +157,7 @@ function ThemeManager:LoadCustomTheme(themeName: string): (boolean, string?)
 	if not self.Library or not self.Library.Theme then
 		return false, "ThemeManager has no library attached"
 	end
-	local path = string.format("%s/themes/%s.json", self.Folder, Serializer.sanitizeFileName(themeName))
+	local path = string.format("%s/%s.json", self:GetThemesFolder(), Serializer.sanitizeFileName(themeName))
 	local readOk, raw = Services.FileSystem.safeReadFile(path)
 	if not readOk then
 		return false, if raw == "File not found" then "Theme file not found" else raw
@@ -201,7 +206,7 @@ function ThemeManager:DeleteCustomTheme(themeName: string): (boolean, string?)
 	if cleaned == "" then
 		return false, "No custom theme selected"
 	end
-	local path = string.format("%s/themes/%s.json", self.Folder, cleaned)
+	local path = string.format("%s/%s.json", self:GetThemesFolder(), cleaned)
 	local deletedOk, deleteErr = Services.FileSystem.safeDeleteFile(path)
 	if not deletedOk then
 		return false, if deleteErr == "File not found" then "Theme file not found" else deleteErr

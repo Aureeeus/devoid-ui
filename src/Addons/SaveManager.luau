@@ -59,28 +59,6 @@ local DEFAULT_STYLES: { [string]: Types.ButtonStyle } = {
 	Delete = "Danger",
 }
 
-local function normalizeRelativePath(rawPath: string?): string
-	if type(rawPath) ~= "string" then
-		return ""
-	end
-	local forward = string.gsub(rawPath, "\\", "/")
-	local segments: { string } = {}
-	for _, segment in string.split(forward, "/") do
-		local trimmed = string.gsub(segment, "^%s*(.-)%s*$", "%1")
-		if trimmed == "" or trimmed == "." then
-			continue
-		elseif trimmed == ".." then
-			-- Prevent path traversal outside the executor workspace root.
-			if #segments > 0 then
-				table.remove(segments)
-			end
-		else
-			table.insert(segments, trimmed)
-		end
-	end
-	return table.concat(segments, "/")
-end
-
 local function sanitizeAutoloadFileName(rawName: string?): string
 	if type(rawName) ~= "string" then
 		return DEFAULT_AUTOLOAD_FILE
@@ -107,8 +85,8 @@ function SaveManager:SetLibrary(library: any)
 end
 
 function SaveManager:GetSettingsFolder(): string
-	local rootFolder = normalizeRelativePath(self.Folder)
-	local subFolder = normalizeRelativePath(self.SubFolder)
+	local rootFolder = Services.normalizeRelativePath(self.Folder)
+	local subFolder = Services.normalizeRelativePath(self.SubFolder)
 	if rootFolder ~= "" and subFolder ~= "" then
 		return rootFolder .. "/" .. subFolder
 	end
@@ -116,12 +94,12 @@ function SaveManager:GetSettingsFolder(): string
 end
 
 function SaveManager:SetFolder(folderPath: string)
-	self.Folder = normalizeRelativePath(folderPath)
+	self.Folder = Services.normalizeRelativePath(folderPath)
 	self:BuildFolderTree()
 end
 
 function SaveManager:SetSubFolder(subFolderPath: string)
-	self.SubFolder = normalizeRelativePath(subFolderPath)
+	self.SubFolder = Services.normalizeRelativePath(subFolderPath)
 	self:BuildFolderTree()
 end
 
@@ -144,10 +122,10 @@ function SaveManager:Configure(settings: Types.SaveManagerSettings)
 		return
 	end
 	if settings.Folder ~= nil then
-		self.Folder = normalizeRelativePath(settings.Folder)
+		self.Folder = Services.normalizeRelativePath(settings.Folder)
 	end
 	if settings.SubFolder ~= nil then
-		self.SubFolder = normalizeRelativePath(settings.SubFolder)
+		self.SubFolder = Services.normalizeRelativePath(settings.SubFolder)
 	end
 	if settings.AutoloadFile ~= nil then
 		self.AutoloadFile = sanitizeAutoloadFileName(settings.AutoloadFile)
