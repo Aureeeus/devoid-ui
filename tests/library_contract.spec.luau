@@ -332,7 +332,16 @@ env.Instance = { new = function(className) return makeMockInstance(className) en
 local taskDelayCalls = 0
 local taskCancelCalls = 0
 env.task = {
-	spawn = function(fn, ...) fn(...) end,
+	spawn = function(fnOrThread, ...)
+		if type(fnOrThread) == "thread" then
+			local ok, err = coroutine.resume(fnOrThread, ...)
+			if not ok then
+				error(err, 0)
+			end
+			return fnOrThread
+		end
+		return fnOrThread(...)
+	end,
 	delay = function(_, fn)
 		taskDelayCalls += 1
 		return { id = taskDelayCalls, fn = fn }
@@ -599,6 +608,55 @@ local lastClipboardText = ""
 env.setclipboard = function(text)
 	lastClipboardText = tostring(text)
 end
+
+local TEST_B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local TEST_B64_LOOKUP = table.create(256, -1)
+for idx = 1, #TEST_B64_ALPHABET do
+	TEST_B64_LOOKUP[string.byte(TEST_B64_ALPHABET, idx)] = idx - 1
+end
+
+local function mockBase64Decode(encoded: string): string
+	local len = #encoded
+	if len == 0 or len % 4 ~= 0 then
+		return ""
+	end
+	local padding = 0
+	if string.byte(encoded, len) == 61 then
+		padding = 1
+		if string.byte(encoded, len - 1) == 61 then
+			padding = 2
+		end
+	end
+	local outLen = (len // 4) * 3 - padding
+	if outLen <= 0 then
+		return ""
+	end
+	local out = buffer.create(outLen)
+	local w = 0
+	for r = 1, len, 4 do
+		local v1 = TEST_B64_LOOKUP[string.byte(encoded, r) or 0] or -1
+		local v2 = TEST_B64_LOOKUP[string.byte(encoded, r + 1) or 0] or -1
+		local c3 = string.byte(encoded, r + 2)
+		local c4 = string.byte(encoded, r + 3)
+		local v3 = if c3 == 61 then -1 else (TEST_B64_LOOKUP[c3 or 0] or -1)
+		local v4 = if c4 == 61 then -1 else (TEST_B64_LOOKUP[c4 or 0] or -1)
+		buffer.writeu8(out, w, bit32.bor(bit32.lshift(v1, 2), bit32.rshift(v2, 4)))
+		w += 1
+		if v3 >= 0 and w < outLen then
+			buffer.writeu8(out, w, bit32.band(bit32.bor(bit32.lshift(v2, 4), bit32.rshift(v3, 2)), 255))
+			w += 1
+		end
+		if v4 >= 0 and w < outLen then
+			buffer.writeu8(out, w, bit32.band(bit32.bor(bit32.lshift(v3, 6), v4), 255))
+			w += 1
+		end
+	end
+	return buffer.tostring(out)
+end
+
+env.crypt = {
+	base64decode = mockBase64Decode,
+}
 
 local loadDevoidBundle = require("./harness/DevoidUITestBundle")
 local loadSaveManagerBundle = require("./harness/SaveManagerTestBundle")
@@ -3819,7 +3877,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		libToast:Unload()
 	end)
 
-	test("cross-environment adapter supports nil gethui, missing cloneref, alias-only executors, and missing FS", function()
+	test("cross-environment adapter supports nil gethui, missing cloneref, SUNC aliases, explicit Parent, and missing FS", function()
 		local function cloneTable(tbl)
 			local copy = {}
 			for k, v in tbl do
@@ -3828,7 +3886,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 			return copy
 		end
 
-		-- 1. gethui returns nil (Real/Madium) + missing cloneref -> falls back to CoreGui, then PlayerGui
+		-- 1. gethui returns nil (Real/Madium) + missing cloneref -> falls back to CoreGui, NEVER silently PlayerGui
 		local envNilHui = setmetatable(cloneTable(env), { __index = getfenv() })
 		envNilHui.cloneref = nil
 		envNilHui.gethui = function()
@@ -3839,12 +3897,6 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		local localPlayerWithGui: any = {
 			Name = "TestUser",
 			FindFirstChildOfClass = function(_, cls)
-				if cls == "PlayerGui" then
-					return playerGuiTarget
-				end
-				return nil
-			end,
-			WaitForChild = function(_, cls)
 				if cls == "PlayerGui" then
 					return playerGuiTarget
 				end
@@ -3871,7 +3923,8 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertEqual(winNilHui.MainFrame.Parent.Parent, coreGuiTarget, "Expected CoreGui fallback when gethui returns nil")
 		libNilHui:Unload()
 
-		-- Simulate CoreGui write-protection (e.g. Studio) -> PlayerGui fallback
+		-- Verify SUNC security: when gethui is nil and CoreGui denies Parent, do NOT silently leak into PlayerGui;
+		-- require explicit WindowConfig.Parent for Studio/testing environments.
 		local protectedCoreGui = {
 			Name = "CoreGui",
 			_children = setmetatable({}, {
@@ -3885,12 +3938,23 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		servicesNilHui.CoreGui = protectedCoreGui
 		local envStudio = setmetatable(cloneTable(envNilHui), { __index = getfenv() })
 		envStudio.getgenv = nil
-		local libStudio = loadDevoidBundle(envStudio)
-		local winStudio = libStudio:CreateWindow({ Title = "StudioFallback", AutoShow = false, FlipAnimation = false })
-		assertEqual(winStudio.MainFrame.Parent.Parent, playerGuiTarget, "Expected PlayerGui fallback when CoreGui rejects Parent")
-		libStudio:Unload()
+		local libStudioBlocked = loadDevoidBundle(envStudio)
+		local winStudioBlocked = libStudioBlocked:CreateWindow({ Title = "NoLeak", AutoShow = false, FlipAnimation = false })
+		assertTrue(winStudioBlocked.MainFrame.Parent.Parent ~= playerGuiTarget, "Must NOT silently mount into PlayerGui when gethui and CoreGui fail")
+		assertNil(next(playerGuiTarget._children), "PlayerGui must remain untouched when gethui and CoreGui fail")
+		libStudioBlocked:Unload()
 
-		-- 2. Alias-only executor (clonereference, get_hidden_gui, getsynasset, http_request without Success, toclipboard, deletefile, base64_decode)
+		local libStudioExplicit = loadDevoidBundle(envStudio)
+		local winStudioExplicit = libStudioExplicit:CreateWindow({
+			Title = "StudioExplicit",
+			Parent = playerGuiTarget,
+			AutoShow = false,
+			FlipAnimation = false,
+		})
+		assertEqual(winStudioExplicit.MainFrame.Parent.Parent, playerGuiTarget, "Explicit WindowConfig.Parent should mount cleanly")
+		libStudioExplicit:Unload()
+
+		-- 2. SUNC alias-only executor (clonereference, get_hidden_gui, http_request without Success, toclipboard, base64decode)
 		local aliasFiles: { [string]: string } = {}
 		local aliasFolders: { [string]: boolean } = {}
 		local aliasHiddenGui = makeMockInstance("Folder")
@@ -3906,10 +3970,6 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		envAlias.get_hidden_gui = function()
 			return aliasHiddenGui
 		end
-		envAlias.getcustomasset = nil
-		envAlias.getsynasset = function(p)
-			return "rbxasset://alias/" .. p
-		end
 		envAlias.request = nil
 		envAlias.http_request = function(opts)
 			return { StatusCode = 200, Body = validPngBytes, Url = opts.Url }
@@ -3918,22 +3978,14 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		envAlias.toclipboard = function(text)
 			aliasClipboard = tostring(text)
 		end
-		envAlias.delfile = nil
-		envAlias.deletefile = function(p)
-			aliasFiles[p] = nil
-		end
 		envAlias.crypt = nil
-		envAlias.base64_decode = function(str)
-			if str == "bad!" then
-				error("invalid base64")
-			end
-			return "decoded_via_alias"
-		end
+		envAlias.base64decode = mockBase64Decode
 		envAlias.isfolder = function(p) return aliasFolders[p] == true end
 		envAlias.makefolder = function(p) aliasFolders[p] = true end
 		envAlias.isfile = function(p) return aliasFiles[p] ~= nil end
 		envAlias.readfile = function(p) return aliasFiles[p] end
 		envAlias.writefile = function(p, c) aliasFiles[p] = c end
+		envAlias.delfile = function(p) aliasFiles[p] = nil end
 		envAlias.listfiles = function(folderPath)
 			local prefix = folderPath .. "/"
 			local out = { folderPath .. "/folder.json" }
@@ -3952,8 +4004,8 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertEqual(winAlias.MainFrame.Parent.Parent, aliasHiddenGui, "Expected get_hidden_gui alias to mount ScreenGui")
 		local aliasTab = winAlias:AddTab("Net", "https://example.com/alias_icon.png")
 		assertTrue(
-			string.sub(aliasTab.IconImage.Image, 1, 17) == "rbxasset://alias/",
-			"Expected http_request (StatusCode-only) + getsynasset to resolve HTTP icon"
+			string.sub(aliasTab.IconImage.Image, 1, 17) == "rbxasset://custom",
+			"Expected http_request (StatusCode-only) + getcustomasset to resolve HTTP icon"
 		)
 		local aliasGroup = aliasTab:AddLeftGroupbox("Config")
 		aliasGroup:AddToggle("AliasToggle", { Text = "Enable", Default = true })
@@ -3965,8 +4017,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertEqual(#cfgList, 1, "listJsonNames should skip folder entries ending in .json")
 		assertEqual(cfgList[1], "cfg", "Expected only real config file in list")
 		local deletedAliasOk = libAlias.SaveManager:Delete("cfg")
-		assertTrue(deletedAliasOk, "SaveManager:Delete should use deletefile alias")
-		-- Config section on alias executor without Copy JSON button
+		assertTrue(deletedAliasOk, "SaveManager:Delete should use delfile")
 		local cfgTab = winAlias:AddTab("Cfg", "settings")
 		local cfgBox = libAlias.SaveManager:BuildConfigSection(cfgTab, { ShowUnload = false })
 		local function clickButtonByText(rootNode, textValue)
@@ -3987,7 +4038,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertTrue(aliasFiles["AliasTest/settings/alias_cfg.json"] ~= nil, "create config should write via alias FS")
 		libAlias:Unload()
 
-		-- 3. Degraded environment with NO filesystem APIs + pure-Luau base64Decode (including NUL byte handling)
+		-- 3. Degraded environment with NO filesystem APIs and NO base64decode
 		local envNoFs = setmetatable(cloneTable(env), { __index = getfenv() })
 		envNoFs.isfolder = nil
 		envNoFs.makefolder = nil
@@ -3998,8 +4049,6 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		envNoFs.listfiles = nil
 		envNoFs.crypt = nil
 		envNoFs.base64decode = nil
-		envNoFs.base64_decode = nil
-		envNoFs.base64 = nil
 
 		local libNoFs = loadDevoidBundle(envNoFs)
 		local winNoFs = libNoFs:CreateWindow({ Title = "NoFS", AutoShow = false, FlipAnimation = false })
@@ -4012,27 +4061,6 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		local noFsThemeOk = libNoFs.ThemeManager:SaveCustomTheme("x")
 		assertFalse(noFsThemeOk, "ThemeManager:SaveCustomTheme should return false without FS")
 		libNoFs:Unload()
-
-		-- Verify pure-Luau base64Decode decodes embedded PNG icons end-to-end when native base64 globals are absent
-		local b64Files: { [string]: string } = {}
-		local b64Folders: { [string]: boolean } = {}
-		local envPureB64 = setmetatable(cloneTable(env), { __index = getfenv() })
-		envPureB64.crypt = nil
-		envPureB64.base64decode = nil
-		envPureB64.base64_decode = nil
-		envPureB64.base64 = nil
-		envPureB64.isfolder = function(p) return b64Folders[p] == true end
-		envPureB64.makefolder = function(p) b64Folders[p] = true end
-		envPureB64.isfile = function(p) return b64Files[p] ~= nil end
-		envPureB64.readfile = function(p) return b64Files[p] end
-		envPureB64.writefile = function(p, c) b64Files[p] = c end
-		local libPureB64 = loadDevoidBundle(envPureB64)
-		local winPureB64 = libPureB64:CreateWindow({ Title = "PureB64", AutoShow = false, FlipAnimation = false })
-		local tabPureB64 = winPureB64:AddTab("Main", "main")
-		assertTrue(tabPureB64.IconImage.Visible, "Pure-Luau base64Decode should decode embedded PNG icon")
-		local decodedMainPng = b64Files["DevoidUI/icons/main.png"]
-		assertTrue(type(decodedMainPng) == "string" and string.sub(decodedMainPng, 1, 8) == "\137PNG\r\n\26\n", "Decoded embedded icon should have valid PNG header")
-		libPureB64:Unload()
 	end)
 
 	test("fixes Hold keybind stuck state, KeyPicker race, Dropdown SetValues deps, Input double-fire, and search hidden rows", function()
@@ -5093,12 +5121,20 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 
 	test("waits for separate worker thread to finish before completing and reveals hidden window", function()
 		local originalSpawn = env.task.spawn
-		env.task.spawn = function(fn, ...)
-			local co = coroutine.create(fn)
+		env.task.spawn = function(fnOrThread, ...)
+			if type(fnOrThread) == "thread" then
+				local ok, err = coroutine.resume(fnOrThread, ...)
+				if not ok then
+					error(err, 0)
+				end
+				return fnOrThread
+			end
+			local co = coroutine.create(fnOrThread)
 			local ok, err = coroutine.resume(co, ...)
 			if not ok then
 				error(err, 0)
 			end
+			return co
 		end
 
 		local libSync = loadDevoidBundle(env)
@@ -5158,12 +5194,20 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 
 	test("enforces MinDuration barrier when worker finishes immediately and supports multiple AttachTask + Wait", function()
 		local originalSpawn = env.task.spawn
-		env.task.spawn = function(fn, ...)
-			local co = coroutine.create(fn)
+		env.task.spawn = function(fnOrThread, ...)
+			if type(fnOrThread) == "thread" then
+				local ok, err = coroutine.resume(fnOrThread, ...)
+				if not ok then
+					error(err, 0)
+				end
+				return fnOrThread
+			end
+			local co = coroutine.create(fnOrThread)
 			local ok, err = coroutine.resume(co, ...)
 			if not ok then
 				error(err, 0)
 			end
+			return co
 		end
 
 		local libMin = loadDevoidBundle(env)
@@ -5307,6 +5351,104 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 
 		loader:Finish()
 		libTypoLoader:Unload()
+	end)
+
+	test("enforces P0/P1 robustness fixes (Input SetValue, Dropdown Default/no-op, KeyPicker sync, search SetText, HUD lowercase, ThemeManager path, Unload re-init, Loader fault idle)", function()
+		local libRobust = loadDevoidBundle(env)
+		local winRobust = libRobust:CreateWindow({
+			Title = "Robustness",
+			AutoShow = true,
+			FlipAnimation = false,
+			Lowercase = false,
+		})
+		local tabRobust = winRobust:AddTab("Core", "main")
+		local grpRobust = tabRobust:AddLeftGroupbox("Checks")
+
+		-- 1. Input:SetValue with Finished = false must fire Callback/Changed exactly once
+		local liveFireCount = 0
+		local liveInput = grpRobust:AddInput("RobustInput", {
+			Text = "Original Input",
+			Default = "start",
+			Callback = function()
+				liveFireCount += 1
+			end,
+		})
+		liveInput:SetValue("next")
+		assertEqual(liveFireCount, 1, "Input:SetValue with Finished = false must fire Callback exactly once")
+
+		-- 2. Multi-select Dropdown.Default must not alias Dropdown.Value when SetValues prunes
+		local multiDrop = grpRobust:AddDropdown("RobustMulti", {
+			Text = "Multi",
+			Values = { "Alpha", "Beta", "Gamma" },
+			Default = { "Alpha", "Gamma" },
+			Multi = true,
+		})
+		multiDrop:SetValues({ "Alpha", "Beta" })
+		assertTrue(multiDrop.Default["Gamma"] == true, "Pruning Dropdown.Values must not mutate Dropdown.Default")
+
+		-- 3. Single-select Dropdown:SetValue no-op guard
+		local singleDropCalls = 0
+		local singleDrop = grpRobust:AddDropdown("RobustSingle", {
+			Text = "Single",
+			Values = { "One", "Two" },
+			Default = "One",
+			Callback = function()
+				singleDropCalls += 1
+			end,
+		})
+		singleDrop:SetValue("One")
+		assertEqual(singleDropCalls, 0, "Single-select Dropdown:SetValue with unchanged value must be a no-op")
+
+		-- 4. KeyPicker:SetValue({ key, mode }) notifies dependents once with updated key+mode
+		local depNotifyCount = 0
+		local kpLabel = grpRobust:AddLabel("Bind Label")
+		local kp = kpLabel:AddKeyPicker("RobustKey", { Default = "E", Mode = "Toggle" })
+		local kpDep = grpRobust:AddDependencyBox()
+		kpDep:SetupDependencies({ { kp, true } })
+		local origUpdate = kpDep.Update
+		kpDep.Update = function(self)
+			depNotifyCount += 1
+			return origUpdate(self)
+		end
+		kp:SetValue({ "F", "Hold" })
+		assertEqual(kp.Value, "F", "KeyPicker value should update to F")
+		assertEqual(kp.Mode, "Hold", "KeyPicker mode should update to Hold")
+		assertEqual(depNotifyCount, 1, "KeyPicker:SetValue({ key, mode }) must notify dependents once")
+
+		-- 5. SetText() updates global search index immediately
+		local searchToggle = grpRobust:AddToggle("SearchRenameToggle", { Text = "OldName", Default = false })
+		searchToggle:SetText("QuantumAim")
+		winRobust:SetSearchText("quantum")
+		assertTrue(searchToggle.Container.Visible, "Renamed widget must match updated search query")
+		winRobust:ClearSearch()
+
+		-- 6. HUD inherits WindowConfig.Lowercase = false
+		libRobust:SetWatermark("MixedWatermark")
+		local wmLabel = findDescendantByName(libRobust.WatermarkFrame, "WatermarkLabel")
+		assertEqual(wmLabel.Text, "MixedWatermark", "Watermark should inherit WindowConfig.Lowercase = false")
+
+		-- 7. ThemeManager sanitizes '..' path traversal
+		libRobust.ThemeManager:SetFolder("../escape/Themes")
+		assertEqual(libRobust.ThemeManager.Folder, "escape/Themes", "ThemeManager:SetFolder must strip '..' traversal")
+
+		-- 8. Unload followed by fresh CreateWindow re-initializes cleanly
+		libRobust:Unload()
+		local winReinit = libRobust:CreateWindow({ Title = "Reinit", AutoShow = true, FlipAnimation = false })
+		assertTrue(winReinit.MainFrame.Parent ~= nil and winReinit.IsOpen, "Library:CreateWindow after Unload should re-initialize cleanly")
+
+		-- 9. Loader stops mutating atmospheric frames on RenderStepped after Fail()
+		local faultLoader = libRobust:CreateLoader({
+			MinDuration = 1.0,
+			Task = function()
+				error("simulated fault")
+			end,
+		})
+		local eqBar1 = findDescendantByName(faultLoader.ScreenGui, "EqBar_1")
+		local eqSizeBefore = eqBar1.Size.Y.Offset
+		pumpFrames(5, 0.05)
+		assertEqual(eqBar1.Size.Y.Offset, eqSizeBefore, "Loader must idle RenderStepped atmospheric mutations after Fail()")
+
+		libRobust:Unload()
 	end)
 end)
 
