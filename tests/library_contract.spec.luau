@@ -1053,6 +1053,10 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		end
 		assertTrue(gbHeaderTitle ~= nil and gbHeaderRule ~= nil and gbHeaderRuleRight ~= nil, "Expected HeaderTitle, HeaderRule, and HeaderRuleRight inside Groupbox Header")
 		assertEqual(gbHeaderRule.Size.X.Offset, 22, "Groupbox HeaderRule should use 22px notched left stub")
+		assertEqual(gbHeaderRule.Size.Y.Offset, 2, "Groupbox HeaderRule should be 2px thick")
+		assertEqual(gbHeaderRuleRight.Size.Y.Offset, 2, "Groupbox HeaderRuleRight should be 2px thick")
+		assertEqual(gbHeader.Position.Y.Offset + gbHeaderRule.Position.Y.Offset, 0, "Groupbox HeaderRule top should align flush with BoxInner Y = 0")
+		assertEqual(gbHeader.Position.Y.Offset + gbHeaderRuleRight.Position.Y.Offset, 0, "Groupbox HeaderRuleRight top should align flush with BoxInner Y = 0")
 		assertEqual(gbHeaderTitle.Position.X.Offset, 27, "Groupbox HeaderTitle should align at 27px (22px stub + 5px gap)")
 		assertEqual(gbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Left, "Groupbox HeaderTitle should be left-aligned")
 		assertEqual(gbHeaderTitle.TextSize, 14, "Groupbox HeaderTitle should use 14px typographic scale")
@@ -1487,7 +1491,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertEqual(latestAccentRail.BackgroundColor3, Library.Theme.Current.AccentPrimary, "Notification AccentRail should update live on theme switch")
 		assertTrue(Library.ThemeManager:ApplyPreset(prevThemePreset), "Expected restore to previous theme preset")
 
-		-- Keybinds HUD: 3 styles + smart auto-hide
+		-- Keybinds HUD: Tactical chrome + smart auto-hide
 		Library:SetKeybindListVisibility(true)
 		assertTrue(Library.KeybindFrame ~= nil and Library.KeybindFrame.Visible, "KeybindFrame should stay visible while menu is open")
 		local silentToggle = depGroup:AddToggle("SilentFeature", { Text = "Silent Feature", Default = true })
@@ -1512,11 +1516,14 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		window:SetVisible(true)
 
 		local keybindBody: any = nil
+		local keybindHeader: any = nil
 		local keybindHeaderRule: any = nil
 		local keybindHeaderTitle: any = nil
 		local keybindHeaderDivider: any = nil
-		local ghostRail: any = nil
 		local keybindInner: any = nil
+		local innerBorderLeft: any = nil
+		local innerBorderRight: any = nil
+		local innerBorderBottom: any = nil
 		for inner in Library.KeybindFrame._children do
 			if inner.ClassName ~= "Frame" then
 				continue
@@ -1525,9 +1532,14 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 			for child in inner._children do
 				if child.Name == "Body" then
 					keybindBody = child
-				elseif child.Name == "GhostRail" then
-					ghostRail = child
+				elseif child.Name == "InnerBorderLeft" then
+					innerBorderLeft = child
+				elseif child.Name == "InnerBorderRight" then
+					innerBorderRight = child
+				elseif child.Name == "InnerBorderBottom" then
+					innerBorderBottom = child
 				elseif child.Name == "Header" then
+					keybindHeader = child
 					for hChild in child._children do
 						if hChild.Name == "HeaderRule" then
 							keybindHeaderRule = hChild
@@ -1541,7 +1553,18 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 			end
 		end
 		assertTrue(keybindHeaderRule ~= nil and keybindHeaderDivider ~= nil, "KeybindList should use Linoria 2px HeaderRule and HeaderDivider")
+		assertEqual(keybindInner.BorderSizePixel, 0, "KeybindInner must omit BorderMode.Inset so HeaderRule aligns flush at Y = 0")
+		assertEqual(keybindHeader.Position.Y.Offset, 0, "KeybindList Header should sit flush at Y = 0")
+		assertEqual(keybindHeaderRule.Position.Y.Offset, 0, "KeybindList HeaderRule should sit flush at Y = 0")
+		assertEqual(keybindHeaderRule.Size.X.Scale, 1, "KeybindList HeaderRule should span full inner width")
+		assertEqual(keybindHeaderRule.Size.X.Offset, 0, "KeybindList HeaderRule should have zero horizontal inset")
 		assertEqual(keybindHeaderRule.Size.Y.Offset, 2, "KeybindList top accent bar should be 2px tall")
+		assertTrue(innerBorderLeft ~= nil and innerBorderRight ~= nil and innerBorderBottom ~= nil, "KeybindInner should use explicit 3-sided BorderStrong edges")
+		assertEqual(innerBorderLeft.Position.Y.Offset, 2, "InnerBorderLeft should start below 2px HeaderRule")
+		assertEqual(innerBorderLeft.Size.Y.Offset, -2, "InnerBorderLeft height should account for 2px HeaderRule")
+		assertEqual(innerBorderRight.Position.Y.Offset, 2, "InnerBorderRight should start below 2px HeaderRule")
+		assertEqual(innerBorderRight.Size.Y.Offset, -2, "InnerBorderRight height should account for 2px HeaderRule")
+		assertTrue(innerBorderLeft.ZIndex > keybindHeaderRule.ZIndex, "Inner borders should layer cleanly over HeaderDivider")
 		local visibleKeyRow: any = nil
 		local hiddenKeyRow: any = nil
 		for child in keybindBody._children do
@@ -1559,12 +1582,9 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		local keyRowRightMeta: any = nil
 		local keyRowKeycapLabel: any = nil
 		local keyRowModeLabel: any = nil
-		local keyRowGhostBind: any = nil
 		for child in visibleKeyRow._children do
 			if child.Name == "NameLabel" then
 				keyRowName = child
-			elseif child.Name == "GhostBindLabel" then
-				keyRowGhostBind = child
 			elseif child.Name == "RightMeta" then
 				keyRowRightMeta = child
 				for mChild in child._children do
@@ -1595,12 +1615,6 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertEqual(keyRowModeLabel.TextXAlignment, env.Enum.TextXAlignment.Left, "ModeLabel should left-align on shared column spine")
 		assertEqual(keybindInner.BackgroundColor3, Library.Theme.Current.BgSurface, "Keybind body should use BgSurface")
 
-		-- Switch to Counter style
-		Library:SetKeybindStyle("Counter")
-		assertEqual(keybindHeaderTitle.Text, "keybinds · 1", "Counter style should display active count in header")
-		assertEqual(visibleKeyRow.BackgroundTransparency, 1, "Counter style should keep transparent row background")
-
-		-- Switch to Ghost style
 		local kbOuterStroke: any = nil
 		for child in Library.KeybindFrame._children do
 			if child.ClassName == "UIStroke" then
@@ -1609,19 +1623,8 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 			end
 		end
 		assertTrue(kbOuterStroke ~= nil, "Expected glass-safe UIStroke on KeybindFrame")
-		Library:SetKeybindStyle("Ghost")
-		assertFalse(kbOuterStroke.Enabled, "Ghost style should disable outer UIStroke")
-		assertEqual(keybindInner.BorderSizePixel, 0, "Ghost style should remove inner border")
-		assertTrue(ghostRail.Visible, "Ghost style should reveal GhostRail")
-		assertFalse(keyRowRightMeta.Visible, "Ghost style should hide RightMeta")
-		assertTrue(keyRowGhostBind.Visible, "Ghost style should show GhostBindLabel")
-		assertEqual(keyRowGhostBind.Text, "[v] toggle", "Ghost bind text mismatch")
-
-		-- Switch back to Tactical
-		Library:SetKeybindStyle("Tactical")
-		assertTrue(kbOuterStroke.Enabled, "Tactical style should re-enable outer UIStroke")
-		assertEqual(keybindInner.BorderSizePixel, 1, "Tactical style should restore inner border")
-		assertTrue(keyRowRightMeta.Visible, "Tactical style should restore RightMeta")
+		assertTrue(kbOuterStroke.Enabled, "Outer UIStroke should remain enabled on KeybindFrame")
+		assertTrue(keyRowRightMeta.Visible, "Keybind rows should show RightMeta")
 		assertEqual(keybindHeaderRule.BackgroundColor3, Library.Theme.Current.AccentPrimary, "HeaderRule should match theme AccentPrimary")
 
 		-- Keypress (momentary), Hold, and Always modes react with Linoria state colors
@@ -2618,7 +2621,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertEqual(groupHeader.Size.Y.Offset, 24, "Groupbox header should expand to 20 + 4 = 24px")
 		assertEqual(group.Body.Position.Y.Offset, 14, "Groupbox Body.Position.Y should shift to halfHeader(12) + 2 = 14px")
 		assertEqual(tabStrip.Size.Y.Offset, 26, "Tabbox TabStrip should expand to 18 + 8 = 26px")
-		assertEqual(subTab.Body.Position.Y.Offset, 28, "Tabbox sub-tab Body.Position.Y should shift to 26 + 2 = 28px")
+		assertEqual(subTab.Body.Position.Y.Offset, 29, "Tabbox sub-tab Body.Position.Y should shift to 26 + 3 = 29px")
 		assertEqual(topHeader.Size.Y.Offset, 56, "TopHeader should expand when Meta=14 (16) and Title=24 (28)")
 		assertEqual(winReflow.PagesRoot.Position.Y.Offset, 56, "PagesRoot.Position.Y should track TopHeader height (56)")
 		assertEqual(footerBar.Size.Y.Offset, 26, "FooterBar should expand when Meta=14 (14 + 12 = 26)")
@@ -2691,12 +2694,14 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertTrue(outerTop ~= nil and outerTop.Size.Y.Offset == 1, "Tabbox top outer border should be 1px Frame")
 		assertTrue(outerLeft ~= nil and outerLeft.Size.X.Offset == 1, "Tabbox left outer border should be 1px Frame")
 		assertTrue(innerLeft ~= nil and innerLeft.Size.X.Offset == 1, "Tabbox left inner border should be 1px Frame")
+		assertEqual(innerLeft.Position.Y.Offset, 3, "Tabbox InnerBorderLeft should start below 1px OuterBorderTop + 2px HighlightBar")
 		assertEqual(highlightBar.Position.X.Offset, 1, "Tabbox HighlightBar should sit inside 1px outer border")
 		assertEqual(highlightBar.Position.Y.Offset, 1, "Tabbox HighlightBar should sit directly below 1px top outer border")
-		assertEqual(highlightBar.Size.Y.Offset, 1, "Tabbox HighlightBar should be 1px thick to match 2px border stack")
+		assertEqual(highlightBar.Size.Y.Offset, 2, "Tabbox HighlightBar should be 2px thick to match KeybindList and Groupbox")
 		assertEqual(tabStrip.Position.X.Offset, 2, "Tabbox TabStrip should inset past 2px left border")
+		assertEqual(tabStrip.Position.Y.Offset, 3, "Tabbox TabStrip should start below 1px OuterBorderTop + 2px HighlightBar")
 		assertEqual(tabStrip.Size.X.Offset, -4, "Tabbox TabStrip should clear 2px left and 2px right borders")
-		assertEqual(subTab.Body.Position.Y.Offset, 22, "Tabbox sub-tab Body should remain at stripHeight + 2")
+		assertEqual(subTab.Body.Position.Y.Offset, 23, "Tabbox sub-tab Body should sit at stripHeight + 3")
 
 		assertTrue(libAlign:SetFontSizes({ Header = 20 }), "SetFontSizes Header = 20 should succeed")
 		assertEqual(tabboxPad.PaddingTop.Offset, groupPad.PaddingTop.Offset, "Tabbox top padding should stay aligned with Groupbox after Header resize")
@@ -4455,11 +4460,9 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		local customAccent = env.Color3.fromRGB(0, 229, 240)
 		libCust:SetKeybindListConfig({
 			Title = "Active Binds",
-			Style = "Counter",
 			Width = 240,
 			Draggable = false,
 			Lowercase = false,
-			ShowTopLine = false,
 			ShowMode = false,
 			AccentColor = customAccent,
 		})
@@ -4467,15 +4470,12 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 
 		local kbHeaderRule: any = nil
 		local kbHeaderTitle: any = nil
-		local kbGhostRail: any = nil
 		local kbBody: any = nil
 		for _, child in libCust.KeybindFrame:GetDescendants() do
 			if child.Name == "HeaderRule" then
 				kbHeaderRule = child
 			elseif child.Name == "HeaderTitle" then
 				kbHeaderTitle = child
-			elseif child.Name == "GhostRail" then
-				kbGhostRail = child
 			elseif child.Name == "Body" and child.Parent and child.Parent.Name == "KeybindInner" then
 				kbBody = child
 			end
@@ -4493,7 +4493,6 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		local kbRowName: any = nil
 		local kbRowKeycap: any = nil
 		local kbRowMode: any = nil
-		local kbRowGhost: any = nil
 		for _, child in kbBody:GetDescendants() do
 			if child.Name == "NameLabel" then
 				kbRowName = child
@@ -4501,58 +4500,33 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 				kbRowKeycap = child
 			elseif child.Name == "ModeLabel" then
 				kbRowMode = child
-			elseif child.Name == "GhostBindLabel" then
-				kbRowGhost = child
 			end
 		end
-		assertFalse(kbHeaderRule.Visible, "ShowTopLine = false should hide KeybindList HeaderRule")
-		assertEqual(kbHeaderTitle.Position.Y.Offset, 0, "ShowTopLine = false should shift HeaderTitle to Y = 0")
-		assertEqual(kbBody.Position.Y.Offset, 19, "ShowTopLine = false should shift Keybind Body to Y = 19")
+		assertTrue(kbHeaderRule.Visible, "HeaderRule should always remain visible")
+		assertEqual(kbHeaderTitle.Position.Y.Offset, 2, "HeaderTitle should sit below 2px HeaderRule at Y = 2")
+		assertEqual(kbBody.Position.Y.Offset, 21, "Default Keybind Body should sit at Y = 21")
 		assertEqual(kbHeaderRule.BackgroundColor3, customAccent, "AccentColor should override HeaderRule color")
-		assertEqual(kbGhostRail.BackgroundColor3, customAccent, "AccentColor should override GhostRail color")
 		assertEqual(kbRowKeycap.TextColor3, customAccent, "AccentColor should override KeycapLabel text color")
-		assertFalse(kbRowMode.Visible, "ShowMode = false should hide ModeLabel in Counter/Tactical style")
+		assertFalse(kbRowMode.Visible, "ShowMode = false should hide ModeLabel")
 		assertEqual(kbRowName.Size.X.Offset, -60, "ShowMode = false should expand NameLabel width")
-		libCust:SetKeybindStyle("Ghost")
-		assertEqual(kbRowGhost.Text, "[k]", "ShowMode = false should omit mode text in Ghost style")
-		libCust:SetKeybindListConfig({ Style = "Tactical", ShowTopLine = true, ShowMode = true })
-		assertTrue(kbHeaderRule.Visible, "ShowTopLine = true should restore HeaderRule")
+		libCust:SetKeybindListConfig({ ShowMode = true })
 		assertTrue(kbRowMode.Visible, "ShowMode = true should restore ModeLabel")
 
 		local kbTacticalHeader = kbHeaderTitle.Parent
-		local kbGhostHeader: any = nil
-		local kbGhostLabel: any = nil
-		for _, child in libCust.KeybindFrame:GetDescendants() do
-			if child.Name == "GhostHeader" then
-				kbGhostHeader = child
-				for sub in child._children do
-					if sub.ClassName == "TextLabel" then
-						kbGhostLabel = sub
-					end
-				end
-			end
-		end
 		libCust:SetKeybindListConfig({ HeaderTextSize = 14, CenterHeader = true })
-		assertEqual(kbHeaderTitle.TextSize, 14, "HeaderTextSize should update Tactical HeaderTitle TextSize")
-		assertEqual(kbGhostLabel.TextSize, 14, "HeaderTextSize should update Ghost header TextSize")
-		assertEqual(kbTacticalHeader.Size.Y.Offset, 24, "HeaderTextSize = 14 should expand Tactical Header height to 24px")
-		assertEqual(kbBody.Position.Y.Offset, 25, "Expanded Tactical Header should shift Body Y to 25px")
-		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Center, "CenterHeader = true should center Tactical HeaderTitle")
-		assertEqual(kbGhostLabel.TextXAlignment, env.Enum.TextXAlignment.Center, "CenterHeader = true should center Ghost header label")
+		assertEqual(kbHeaderTitle.TextSize, 14, "HeaderTextSize should update HeaderTitle TextSize")
+		assertEqual(kbTacticalHeader.Size.Y.Offset, 24, "HeaderTextSize = 14 should expand Header height to 24px")
+		assertEqual(kbBody.Position.Y.Offset, 25, "Expanded Header should shift Body Y to 25px")
+		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Center, "CenterHeader = true should center HeaderTitle")
 
-		libCust:SetKeybindListConfig({ Style = "Ghost", HeaderAlignment = env.Enum.TextXAlignment.Right, CenterHeader = true })
-		assertEqual(kbGhostHeader.Size.Y.Offset, 21, "HeaderTextSize = 14 should expand GhostHeader height to 21px")
-		assertEqual(kbBody.Position.Y.Offset, 21, "Ghost style should shift Body Y to GhostHeader height (21px)")
-		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Right, "HeaderAlignment should take precedence over CenterHeader on Tactical HeaderTitle")
-		assertEqual(kbGhostLabel.TextXAlignment, env.Enum.TextXAlignment.Right, "HeaderAlignment should apply to Ghost header label")
+		libCust:SetKeybindListConfig({ HeaderAlignment = env.Enum.TextXAlignment.Right, CenterHeader = true })
+		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Right, "HeaderAlignment should take precedence over CenterHeader on HeaderTitle")
 
-		libCust:SetKeybindListConfig({ Style = "Tactical", CenterHeader = false })
+		libCust:SetKeybindListConfig({ CenterHeader = false })
 		assertEqual(kbHeaderTitle.TextXAlignment, env.Enum.TextXAlignment.Left, "CenterHeader = false should restore Left alignment")
-		assertEqual(kbGhostLabel.TextXAlignment, env.Enum.TextXAlignment.Left, "CenterHeader = false should restore Left alignment on Ghost header")
 
 		assertEqual(kbRowKeycap.TextSize, 10, "Default KeycapLabel TextSize should be 10px")
 		assertEqual(kbRowMode.TextSize, 10, "Default ModeLabel TextSize should be 10px")
-		assertEqual(kbRowGhost.TextSize, 10, "Default GhostBindLabel TextSize should be 10px")
 
 		libCust:SetKeybindListConfig({
 			KeycapTextSize = 14,
@@ -4562,10 +4536,8 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		})
 		assertEqual(kbRowKeycap.TextSize, 14, "KeycapTextSize should update KeycapLabel TextSize")
 		assertEqual(kbRowMode.TextSize, 13, "ModeTextSize should update ModeLabel TextSize")
-		assertEqual(kbRowGhost.TextSize, 14, "GhostBindLabel TextSize should follow max(KeycapTextSize, ModeTextSize)")
 		assertEqual(kbRowKeycap.FontFace, libCust.Theme.Fonts.PrimaryBold, "KeycapFontRole should update KeycapLabel FontFace")
 		assertEqual(kbRowMode.FontFace, libCust.Theme.Fonts.PrimaryMedium, "ModeFontRole should update ModeLabel FontFace")
-		assertEqual(kbRowGhost.FontFace, libCust.Theme.Fonts.PrimaryBold, "KeycapFontRole should update GhostBindLabel FontFace")
 		assertEqual(kbRowKeycap.Size.Y.Offset, 18, "KeycapLabel height should grow to 14 + 4 = 18px")
 		assertEqual(kbRowMode.Size.Y.Offset, 17, "ModeLabel height should grow to 13 + 4 = 17px")
 		assertEqual(kbRowName.Parent.Size.Y.Offset, 20, "Keybind row height should expand to 14 + 6 = 20px")
@@ -4581,23 +4553,17 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertTrue(extraRow ~= nil, "Expected newly added keybind row in KeybindList")
 		local extraKeycap: any = nil
 		local extraMode: any = nil
-		local extraGhost: any = nil
 		for _, child in extraRow:GetDescendants() do
 			if child.Name == "KeycapLabel" then
 				extraKeycap = child
 			elseif child.Name == "ModeLabel" then
 				extraMode = child
-			elseif child.Name == "GhostBindLabel" then
-				extraGhost = child
 			end
 		end
 		assertEqual(extraKeycap.TextSize, 14, "Newly registered keybind should inherit KeycapTextSize")
 		assertEqual(extraMode.TextSize, 13, "Newly registered keybind should inherit ModeTextSize")
 		assertEqual(extraKeycap.FontFace, libCust.Theme.Fonts.PrimaryBold, "Newly registered keybind should inherit KeycapFontRole")
 		assertEqual(extraMode.FontFace, libCust.Theme.Fonts.PrimaryMedium, "Newly registered keybind should inherit ModeFontRole")
-		libCust:SetKeybindStyle("Ghost")
-		assertTrue(extraGhost.Size.X.Offset > 82, "GhostBindLabel width should expand beyond 82px for enlarged text")
-		libCust:SetKeybindStyle("Tactical")
 
 		-- Watermark defaults stay untouched (11px, 20px height, Left, AutomaticSize.X) and customize cleanly via applyWatermarkStyle
 		local wmFrame = libCust.WatermarkFrame
