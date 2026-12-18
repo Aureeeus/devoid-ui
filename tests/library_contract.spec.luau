@@ -1606,7 +1606,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertEqual(keyRowModeLabel.Text, "toggle", "Keybind HUD row ModeLabel mismatch")
 		assertEqual(visibleKeyRow.BackgroundTransparency, 1, "Keybind row should have no box fill")
 		assertEqual(keybindHeaderTitle.TextSize, 10, "Keybind header should use 10px Meta chrome scale")
-		assertEqual(keybindHeaderTitle.TextColor3, Library.Theme.Current.TextMuted, "Keybind header should use TextMuted")
+		assertEqual(keybindHeaderTitle.TextColor3, Library.Theme.Current.TextPrimary, "Keybind header should use TextPrimary")
 		assertEqual(keyRowName.TextSize, 12, "Active keybind row should outrank header at 12px")
 		assertEqual(keyRowName.TextColor3, Library.Theme.Current.AccentPrimary, "Active keybind row should highlight in AccentPrimary (Linoria style)")
 		assertEqual(keyRowKeycapLabel.TextColor3, Library.Theme.Current.AccentPrimary, "Active keybind keycap should highlight in AccentPrimary")
@@ -5439,6 +5439,32 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 		assertEqual(eqBar1.Size.Y.Offset, eqSizeBefore, "Loader must idle RenderStepped atmospheric mutations after Fail()")
 
 		libRobust:Unload()
+	end)
+
+	test("renders KeybindList HeaderTitle with hardcoded TextPrimary color", function()
+		local lib = loadDevoidBundle(env)
+		local win = lib:CreateWindow({ Title = "HeaderColorTest", AutoShow = true, FlipAnimation = false })
+		local grp = win:AddTab("Main"):AddLeftGroupbox("Binds")
+		local tg = grp:AddToggle("HeaderColorToggle", { Text = "Active Bind", Default = false })
+		local picker = tg:AddKeyPicker("HeaderColorKb", { Default = "F", Mode = "Toggle", SyncToggleState = true })
+
+		local title = findDescendantByName(lib.KeybindFrame, "HeaderTitle")
+		assertTrue(title ~= nil, "Expected HeaderTitle in KeybindList")
+		assertEqual(title.TextColor3, lib.Theme.Current.TextPrimary, "HeaderTitle should use TextPrimary")
+
+		tg:SetValue(true)
+		assertEqual(title.TextColor3, lib.Theme.Current.TextPrimary, "HeaderTitle color must remain unchanged when bind becomes active")
+		tg:SetValue(false)
+		assertEqual(title.TextColor3, lib.Theme.Current.TextPrimary, "HeaderTitle color must remain unchanged when bind becomes inactive")
+
+		picker:SetValue({ "None", "Toggle" })
+		assertEqual(title.TextColor3, lib.Theme.Current.TextPrimary, "HeaderTitle color must remain unchanged when list is empty")
+
+		local updatedPrimary = env.Color3.fromRGB(240, 244, 255)
+		lib:SetThemeToken("TextPrimary", updatedPrimary)
+		assertEqual(title.TextColor3, updatedPrimary, "HeaderTitle should follow TextPrimary theme token updates")
+
+		lib:Unload()
 	end)
 end)
 
