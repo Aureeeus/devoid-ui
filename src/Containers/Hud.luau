@@ -482,7 +482,7 @@ function Hud.init(hudLayer: Frame)
 		ZIndex = Registry.zLayers.Hud + 3,
 		Parent = keybindHeader,
 	}, {
-		TextColor3 = "TextMuted",
+		TextColor3 = "TextPrimary",
 	}) :: TextLabel
 	Common.applyTextStroke(keybindHeaderTitle)
 	Theme.registerFont(keybindHeaderTitle, "Mono")
