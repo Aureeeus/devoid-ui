@@ -4528,7 +4528,7 @@ __modules["Containers/Hud"] = function()
 			ZIndex = Registry.zLayers.Hud + 3,
 			Parent = keybindHeader,
 		}, {
-			TextColor3 = "TextPrimary",
+			TextColor3 = "TextSecondary",
 		}) :: TextLabel
 		Common.applyTextStroke(keybindHeaderTitle)
 		Theme.registerFont(keybindHeaderTitle, "Mono")
