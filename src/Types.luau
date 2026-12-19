@@ -176,6 +176,7 @@ export type DropdownConfig = {
 	MaxVisibleItems: number?,
 	SpecialType: ("Player" | "Team")?,
 	ExcludeLocalPlayer: boolean?,
+	PreserveValueCase: boolean?,
 	Tooltip: string?,
 	Ignore: boolean?,
 	TextSize: number?,
