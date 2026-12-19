@@ -5466,6 +5466,87 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 
 		lib:Unload()
 	end)
+
+	test("dynamically expands KeybindList width by default and supports AutoWidth/MaxWidth/Width customization", function()
+		local lib = loadDevoidBundle(env)
+		local win = lib:CreateWindow({ Title = "AutoWidthTest", AutoShow = true, FlipAnimation = false })
+		local grp = win:AddTab("Main"):AddLeftGroupbox("Binds")
+		local shortToggle = grp:AddToggle("ShortToggle", { Text = "ESP", Default = false })
+		shortToggle:AddKeyPicker("ShortKb", { Text = "ESP", Default = "E", Mode = "Toggle", SyncToggleState = true })
+
+		local kbFrame = lib.KeybindFrame
+		local headerTitle = findDescendantByName(kbFrame, "HeaderTitle")
+		local emptyLabel = findDescendantByName(kbFrame, "EmptyState")
+		local shortRow = findDescendantByName(kbFrame, "KeyRow_ShortKb")
+		local shortName = findDescendantByName(shortRow, "NameLabel")
+		assertTrue(headerTitle ~= nil and emptyLabel ~= nil and shortName ~= nil, "Expected KeybindList labels")
+
+		-- Default AutoWidth = true keeps short content at the 210px baseline with no truncation
+		assertEqual(kbFrame.Size.X.Offset, 210, "Default KeybindList width should start at 210px")
+		assertEqual(shortName.TextTruncate, env.Enum.TextTruncate.None, "Short keybind name should not truncate under AutoWidth")
+		assertEqual(headerTitle.TextTruncate, env.Enum.TextTruncate.None, "HeaderTitle should not truncate under AutoWidth")
+		assertEqual(emptyLabel.TextTruncate, env.Enum.TextTruncate.None, "EmptyState should not truncate under AutoWidth")
+
+		-- Very long keybind label expands the panel width and keeps TextTruncate = None
+		local longText = "Extremely Long Tactical Ballistics Prediction Override Toggle"
+		local longToggle = grp:AddToggle("LongToggle", { Text = longText, Default = true })
+		local longPicker = longToggle:AddKeyPicker("LongKb", { Text = longText, Default = "LeftShift", Mode = "Toggle", SyncToggleState = true })
+		local longRow = findDescendantByName(kbFrame, "KeyRow_LongKb")
+		local longName = findDescendantByName(longRow, "NameLabel")
+		local expandedWidth = kbFrame.Size.X.Offset
+		assertTrue(expandedWidth > 210, "Long keybind label should expand KeybindList beyond 210px")
+		assertEqual(longName.TextTruncate, env.Enum.TextTruncate.None, "Long keybind label must not truncate with ellipsis under default AutoWidth")
+		assertEqual(shortName.TextTruncate, env.Enum.TextTruncate.None, "Sibling rows should also remain untruncated")
+
+		-- Unbinding the long entry shrinks KeybindList back down to baseline
+		longPicker:SetValue({ "None", "Toggle" })
+		assertEqual(kbFrame.Size.X.Offset, 210, "Removing the long keybind should shrink KeybindList back to 210px")
+
+		-- Re-bind near right viewport edge clamps Position so expanded panel remains on screen
+		local screenGui = win.MainFrame.Parent
+		screenGui.AbsoluteSize = env.Vector2.new(800, 600)
+		kbFrame.Position = env.UDim2.fromOffset(700, 200)
+		longPicker:SetValue({ "LeftShift", "Toggle" })
+		local expandedRight = kbFrame.Position.X.Offset + kbFrame.Size.X.Offset
+		assertTrue(expandedRight <= 800 - 8, "Dynamic expansion near viewport edge should clamp panel inside viewport")
+		screenGui.AbsoluteSize = env.Vector2.new(1920, 1080)
+
+		-- MaxWidth caps expansion and switches only overflowing text to AtEnd
+		lib:SetKeybindListConfig({ MaxWidth = 280 })
+		assertEqual(kbFrame.Size.X.Offset, 280, "MaxWidth should cap KeybindList expansion")
+		assertEqual(longName.TextTruncate, env.Enum.TextTruncate.AtEnd, "Capped row label should truncate with AtEnd")
+		assertEqual(headerTitle.TextTruncate, env.Enum.TextTruncate.None, "Short header should remain untruncated under MaxWidth")
+
+		-- Clearing MaxWidth with 0 restores full expansion and ignores stale TextBounds
+		longName.TextBounds = { X = 120, Y = 12 }
+		lib:SetKeybindListConfig({ MaxWidth = 0 })
+		assertEqual(kbFrame.Size.X.Offset, expandedWidth, "MaxWidth = 0 should restore full dynamic width ignoring stale TextBounds")
+		assertEqual(longName.TextTruncate, env.Enum.TextTruncate.None, "Cleared MaxWidth should restore TextTruncate.None")
+
+		-- AutoWidth = false enforces fixed Width and enables AtEnd truncation
+		lib:SetKeybindListConfig({ AutoWidth = false, Width = 220 })
+		assertEqual(kbFrame.Size.X.Offset, 220, "AutoWidth = false should lock KeybindList to Width")
+		assertEqual(longName.TextTruncate, env.Enum.TextTruncate.AtEnd, "Fixed width mode should truncate row labels")
+		assertEqual(headerTitle.TextTruncate, env.Enum.TextTruncate.AtEnd, "Fixed width mode should truncate HeaderTitle")
+		assertEqual(emptyLabel.TextTruncate, env.Enum.TextTruncate.AtEnd, "Fixed width mode should truncate EmptyState")
+
+		-- Re-enabling AutoWidth with Width = 260 uses 260 as floor and still expands for long text
+		lib:SetKeybindListConfig({ AutoWidth = true, Width = 260 })
+		assertEqual(kbFrame.Size.X.Offset, expandedWidth, "AutoWidth = true should expand past Width floor for long labels")
+		longPicker:SetValue({ "None", "Toggle" })
+		assertEqual(kbFrame.Size.X.Offset, 260, "AutoWidth = true should hold Width floor when content is shorter")
+
+		-- Long header title and larger HeaderTextSize expand the panel dynamically
+		lib:SetKeybindListConfig({ Title = "Active Keybind Overrides Status Dashboard", HeaderTextSize = 14 })
+		assertTrue(kbFrame.Size.X.Offset > 260, "Long header title should expand KeybindList under AutoWidth")
+		assertEqual(headerTitle.TextTruncate, env.Enum.TextTruncate.None, "Expanded header title must not truncate")
+
+		-- Width = 0 resets base floor back to 210px when content is short
+		lib:SetKeybindListConfig({ Title = "keys", HeaderTextSize = 10, Width = 0 })
+		assertEqual(kbFrame.Size.X.Offset, 210, "Width = 0 should reset base width floor to 210px")
+
+		lib:Unload()
+	end)
 end)
 
 print("\n=======================================================")
