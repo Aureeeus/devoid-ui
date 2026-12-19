@@ -53,6 +53,7 @@ local Hud = {
 	_keybindHeaderAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
 	_listedCount = 0,
 	_activeCount = 0,
+	_nextKeybindOrder = 0,
 	_modeColumnWidth = 0,
 	_keycapColumnWidth = 0,
 	_cachedPrimaryFont = nil :: Font?,
@@ -469,6 +470,7 @@ function Hud.reset()
 	Hud._keybindHeaderAlignment = Enum.TextXAlignment.Left
 	Hud._listedCount = 0
 	Hud._activeCount = 0
+	Hud._nextKeybindOrder = 0
 	Hud._modeColumnWidth = 0
 	Hud._keycapColumnWidth = 0
 	Hud._cachedPrimaryFont = Theme.Fonts.Primary
@@ -1004,9 +1006,10 @@ function Hud.registerKeybind(keyPicker: any)
 		return
 	end
 
+	Hud._nextKeybindOrder += 1
 	local rowFrame = Theme.create("Frame", {
 		Name = "KeyRow_" .. tostring(keyPicker.Idx),
-		LayoutOrder = 1,
+		LayoutOrder = Hud._nextKeybindOrder,
 		Size = UDim2.new(1, 0, 0, 18),
 		BorderSizePixel = 0,
 		BackgroundTransparency = 1,
