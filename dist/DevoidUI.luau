@@ -4054,6 +4054,16 @@ __modules["Containers/Hud"] = function()
 	local Icons = __require("Core/Icons")
 	local Common = __require("Components/Common")
 
+	local KEYBIND_LAYOUT = {
+		DefaultWidth = 210,
+		MinWidth = 150,
+		HorizontalPadding = 16,
+		MetaGap = 8,
+		RightMetaInset = 1,
+		MinReservedRight = 60,
+		ApproxCharWidthRatio = 0.60,
+	}
+
 	local Hud = {
 		_watermarkLabel = nil :: TextLabel?,
 		_watermarkSpecular = nil :: Frame?,
@@ -4074,6 +4084,11 @@ __modules["Containers/Hud"] = function()
 		_keybindLowercase = true,
 		_keybindRawTitle = "keybinds",
 		_keybindShowMode = true,
+		_keybindAutoWidth = true,
+		_keybindBaseWidth = KEYBIND_LAYOUT.DefaultWidth,
+		_keybindMaxWidth = nil :: number?,
+		_keybindPanelWidth = KEYBIND_LAYOUT.DefaultWidth,
+		_keybindNameTruncate = Enum.TextTruncate.None :: Enum.TextTruncate,
 		_keybindAccentColor = nil :: Color3?,
 		_keybindTextSize = nil :: number?,
 		_keybindFontRole = nil :: Types.FontRole?,
@@ -4086,6 +4101,9 @@ __modules["Containers/Hud"] = function()
 		_activeCount = 0,
 		_modeColumnWidth = 0,
 		_keycapColumnWidth = 0,
+		_cachedPrimaryFont = nil :: Font?,
+		_cachedPrimaryMediumFont = nil :: Font?,
+		_cachedPrimaryBoldFont = nil :: Font?,
 		_cachedMonoFont = nil :: Font?,
 		_textWidthCache = {} :: { [string]: number },
 		_pendingWidthKeys = {} :: { [string]: boolean },
@@ -4184,17 +4202,63 @@ __modules["Containers/Hud"] = function()
 
 	local syncKeybindColumnWidths: (forceRefresh: boolean?) -> ()
 
-	local function measureMonoTokenWidth(label: TextLabel, text: string, fontRole: string?): number
+	local function computeRightMetaWidth(showMode: boolean, keycapWidth: number, modeWidth: number): number
+		local activeModeWidth = if showMode then modeWidth else 0
+		local columnGap = if showMode and activeModeWidth > 0 and keycapWidth > 0 then KEYBIND_LAYOUT.MetaGap else 0
+		return keycapWidth + columnGap + activeModeWidth
+	end
+
+	local function computeReservedRight(rightMetaWidth: number): number
+		return math.max(
+			KEYBIND_LAYOUT.MinReservedRight,
+			rightMetaWidth + KEYBIND_LAYOUT.MetaGap + KEYBIND_LAYOUT.RightMetaInset
+		)
+	end
+
+	local function syncCachedFonts()
+		local fonts = Theme.Fonts
+		if
+			Hud._cachedPrimaryFont == fonts.Primary
+			and Hud._cachedPrimaryMediumFont == fonts.PrimaryMedium
+			and Hud._cachedPrimaryBoldFont == fonts.PrimaryBold
+			and Hud._cachedMonoFont == fonts.Mono
+		then
+			return
+		end
+		Hud._cachedPrimaryFont = fonts.Primary
+		Hud._cachedPrimaryMediumFont = fonts.PrimaryMedium
+		Hud._cachedPrimaryBoldFont = fonts.PrimaryBold
+		Hud._cachedMonoFont = fonts.Mono
+		Hud._widthEpoch += 1
+		table.clear(Hud._textWidthCache)
+		table.clear(Hud._pendingWidthKeys)
+	end
+
+	local function clampKeybindToViewport(panelWidth: number)
+		local keybindFrame = Registry.keybindFrame
+		if keybindFrame == nil then
+			return
+		end
+		local viewport = Common.getViewportSize(Registry.screenGui)
+		if viewport == nil then
+			return
+		end
+		local renderedSize = Vector2.new(panelWidth, keybindFrame.AbsoluteSize.Y)
+		keybindFrame.Position = Common.clampFramePosition(keybindFrame, keybindFrame.Position, renderedSize, viewport, 8)
+	end
+
+	local function normalizeKeybindWidth(rawWidth: number): number?
+		return if rawWidth > 0 then math.max(KEYBIND_LAYOUT.MinWidth, math.round(rawWidth)) else nil
+	end
+
+	local function measureLabelWidth(label: TextLabel, text: string, fontRole: string): number
 		if text == "" then
 			return 0
-		end
-		if label.TextBounds and label.TextBounds.X > 0 and label.Text == text then
-			return math.ceil(label.TextBounds.X)
 		end
 
 		local fontFace = label.FontFace
 		local textSize = label.TextSize
-		local cacheKey = (fontRole or "Mono") .. "\0" .. tostring(textSize) .. "\0" .. text
+		local cacheKey = fontRole .. "\0" .. tostring(textSize) .. "\0" .. text
 		local cached = Hud._textWidthCache[cacheKey]
 		if cached ~= nil then
 			return cached
@@ -4205,8 +4269,12 @@ __modules["Containers/Hud"] = function()
 			local measureEpoch = Hud._widthEpoch
 			task.spawn(function()
 				local measured = Services.measureTextWidth(text, fontFace, textSize)
+				-- Check epoch before clearing in-flight state so obsolete requests never clear newer epoch entries.
+				if measureEpoch ~= Hud._widthEpoch then
+					return
+				end
 				Hud._pendingWidthKeys[cacheKey] = nil
-				if measureEpoch ~= Hud._widthEpoch or measured == nil then
+				if measured == nil then
 					return
 				end
 				Hud._textWidthCache[cacheKey] = math.ceil(measured)
@@ -4214,7 +4282,7 @@ __modules["Containers/Hud"] = function()
 			end)
 		end
 
-		return math.ceil(#text * (textSize * 0.60))
+		return math.ceil(#text * (textSize * KEYBIND_LAYOUT.ApproxCharWidthRatio))
 	end
 
 	local function applyRowStyle(entry: any)
@@ -4228,15 +4296,20 @@ __modules["Containers/Hud"] = function()
 
 		local modeWidth = if showMode then Hud._modeColumnWidth else 0
 		local keycapWidth = Hud._keycapColumnWidth
-		local columnGap = if showMode and modeWidth > 0 and keycapWidth > 0 then 8 else 0
-		local rightMetaWidth = keycapWidth + columnGap + modeWidth
+		local rightMetaWidth = computeRightMetaWidth(showMode, keycapWidth, modeWidth)
+		local reservedRight = computeReservedRight(rightMetaWidth)
 
 		entry.row.Size = UDim2.new(1, 0, 0, rowHeight)
 		entry.row.BackgroundTransparency = 1
 		entry.rightMeta.Size = UDim2.fromOffset(rightMetaWidth, math.max(16, rowHeight - 2))
 
 		local keycapHeight = Common.computeLineHeight(entry.keycapLabel.TextSize, 4, 14)
-		entry.keycapLabel.Position = UDim2.new(1, if showMode and modeWidth > 0 then -(modeWidth + 8) else 0, 0.5, 0)
+		entry.keycapLabel.Position = UDim2.new(
+			1,
+			if showMode and modeWidth > 0 then -(modeWidth + KEYBIND_LAYOUT.MetaGap) else 0,
+			0.5,
+			0
+		)
 		entry.keycapLabel.Size = UDim2.fromOffset(keycapWidth, keycapHeight)
 
 		local modeHeight = Common.computeLineHeight(entry.modeLabel.TextSize, 4, 14)
@@ -4245,7 +4318,8 @@ __modules["Containers/Hud"] = function()
 		entry.modeLabel.Visible = showMode
 
 		entry.nameLabel.Position = UDim2.fromOffset(0, 0)
-		entry.nameLabel.Size = UDim2.new(1, -math.max(60, rightMetaWidth + 8), 1, 0)
+		entry.nameLabel.Size = UDim2.new(1, -reservedRight, 1, 0)
+		entry.nameLabel.TextTruncate = Hud._keybindNameTruncate
 	end
 
 	local function refreshAllRowStyles()
@@ -4255,35 +4329,93 @@ __modules["Containers/Hud"] = function()
 	end
 
 	syncKeybindColumnWidths = function(forceRefresh: boolean?)
-		if Hud._cachedMonoFont ~= Theme.Fonts.Mono then
-			Hud._cachedMonoFont = Theme.Fonts.Mono
-			Hud._widthEpoch += 1
-			table.clear(Hud._textWidthCache)
-			table.clear(Hud._pendingWidthKeys)
-		end
+		syncCachedFonts()
 
 		local showMode = Hud._keybindShowMode
+		local nameFontRole = Hud._keybindFontRole or "Primary"
+		local keycapFontRole = Hud._keybindKeycapFontRole or "Mono"
+		local modeFontRole = Hud._keybindModeFontRole or "Mono"
+
+		local maxNameWidth = 0
 		local maxKeycapWidth = 0
 		local maxModeWidth = 0
 		for _, entry in Registry.keybindHudEntries do
 			if not entry.listed then
 				continue
 			end
-			local keycapWidth = measureMonoTokenWidth(entry.keycapLabel, "[" .. entry.lastKeyName .. "]", Hud._keybindKeycapFontRole)
+			if Hud._keybindAutoWidth then
+				local nameWidth = measureLabelWidth(entry.nameLabel, entry.nameLabel.Text, nameFontRole)
+				if nameWidth > maxNameWidth then
+					maxNameWidth = nameWidth
+				end
+			end
+			local keycapWidth = measureLabelWidth(entry.keycapLabel, "[" .. entry.lastKeyName .. "]", keycapFontRole)
 			if keycapWidth > maxKeycapWidth then
 				maxKeycapWidth = keycapWidth
 			end
 			if showMode then
-				local modeWidth = measureMonoTokenWidth(entry.modeLabel, entry.lastModeName, Hud._keybindModeFontRole)
+				local modeWidth = measureLabelWidth(entry.modeLabel, entry.lastModeName, modeFontRole)
 				if modeWidth > maxModeWidth then
 					maxModeWidth = modeWidth
 				end
 			end
 		end
 
-		if forceRefresh or maxModeWidth ~= Hud._modeColumnWidth or maxKeycapWidth ~= Hud._keycapColumnWidth then
+		local panelWidth = Hud._keybindBaseWidth
+		local nameTruncate = Enum.TextTruncate.AtEnd
+		local headerTruncate = Enum.TextTruncate.AtEnd
+		local emptyTruncate = Enum.TextTruncate.AtEnd
+
+		if Hud._keybindAutoWidth then
+			local rightMetaWidth = computeRightMetaWidth(showMode, maxKeycapWidth, maxModeWidth)
+			local reservedRight = computeReservedRight(rightMetaWidth)
+			local headerWidth = if Hud._keybindHeaderTitle
+				then measureLabelWidth(Hud._keybindHeaderTitle, Hud._keybindHeaderTitle.Text, "Mono")
+				else 0
+			local requiredHeaderWidth = KEYBIND_LAYOUT.HorizontalPadding + headerWidth
+			local requiredRowWidth = if Hud._listedCount > 0
+				then (KEYBIND_LAYOUT.HorizontalPadding + maxNameWidth + reservedRight)
+				else 0
+			local requiredEmptyWidth = if Hud._listedCount <= 0 and Hud._emptyLabel
+				then (KEYBIND_LAYOUT.HorizontalPadding + measureLabelWidth(Hud._emptyLabel, Hud._emptyLabel.Text, Hud._keybindFontRole or "Mono"))
+				else 0
+			local requiredBodyWidth = if Hud._listedCount > 0 then requiredRowWidth else requiredEmptyWidth
+			local rawRequiredWidth = math.max(Hud._keybindBaseWidth, requiredHeaderWidth, requiredBodyWidth)
+			panelWidth = if Hud._keybindMaxWidth ~= nil
+				then math.min(rawRequiredWidth, Hud._keybindMaxWidth)
+				else rawRequiredWidth
+
+			nameTruncate = if requiredRowWidth > panelWidth then Enum.TextTruncate.AtEnd else Enum.TextTruncate.None
+			headerTruncate = if requiredHeaderWidth > panelWidth then Enum.TextTruncate.AtEnd else Enum.TextTruncate.None
+			emptyTruncate = if requiredEmptyWidth > panelWidth then Enum.TextTruncate.AtEnd else Enum.TextTruncate.None
+		end
+
+		local widthChanged = panelWidth ~= Hud._keybindPanelWidth
+		if widthChanged or forceRefresh then
+			Hud._keybindPanelWidth = panelWidth
+			if Registry.keybindFrame then
+				Registry.keybindFrame.Size = UDim2.fromOffset(panelWidth, 0)
+				if widthChanged then
+					clampKeybindToViewport(panelWidth)
+				end
+			end
+		end
+		if Hud._keybindHeaderTitle and Hud._keybindHeaderTitle.TextTruncate ~= headerTruncate then
+			Hud._keybindHeaderTitle.TextTruncate = headerTruncate
+		end
+		if Hud._emptyLabel and Hud._emptyLabel.TextTruncate ~= emptyTruncate then
+			Hud._emptyLabel.TextTruncate = emptyTruncate
+		end
+
+		if
+			forceRefresh
+			or maxModeWidth ~= Hud._modeColumnWidth
+			or maxKeycapWidth ~= Hud._keycapColumnWidth
+			or nameTruncate ~= Hud._keybindNameTruncate
+		then
 			Hud._modeColumnWidth = maxModeWidth
 			Hud._keycapColumnWidth = maxKeycapWidth
+			Hud._keybindNameTruncate = nameTruncate
 			refreshAllRowStyles()
 		end
 	end
@@ -4326,7 +4458,7 @@ __modules["Containers/Hud"] = function()
 		if Hud._keybindHeaderTitle then
 			Hud._keybindHeaderTitle.TextXAlignment = Hud._keybindHeaderAlignment
 			Hud._keybindHeaderTitle.Position = UDim2.fromOffset(8, ruleThickness)
-			Hud._keybindHeaderTitle.Size = UDim2.new(1, -16, 0, headerHeight - (ruleThickness + 1))
+			Hud._keybindHeaderTitle.Size = UDim2.new(1, -KEYBIND_LAYOUT.HorizontalPadding, 0, headerHeight - (ruleThickness + 1))
 		end
 		if Hud._keybindBody then
 			Hud._keybindBody.Position = UDim2.fromOffset(0, headerHeight + 1)
@@ -4368,6 +4500,11 @@ __modules["Containers/Hud"] = function()
 		Hud._keybindLowercase = Registry.lowercaseText
 		Hud._keybindRawTitle = "keybinds"
 		Hud._keybindShowMode = true
+		Hud._keybindAutoWidth = true
+		Hud._keybindBaseWidth = KEYBIND_LAYOUT.DefaultWidth
+		Hud._keybindMaxWidth = nil
+		Hud._keybindPanelWidth = KEYBIND_LAYOUT.DefaultWidth
+		Hud._keybindNameTruncate = Enum.TextTruncate.None
 		Hud._keybindAccentColor = nil
 		Hud._keybindTextSize = nil
 		Hud._keybindFontRole = nil
@@ -4380,6 +4517,9 @@ __modules["Containers/Hud"] = function()
 		Hud._activeCount = 0
 		Hud._modeColumnWidth = 0
 		Hud._keycapColumnWidth = 0
+		Hud._cachedPrimaryFont = Theme.Fonts.Primary
+		Hud._cachedPrimaryMediumFont = Theme.Fonts.PrimaryMedium
+		Hud._cachedPrimaryBoldFont = Theme.Fonts.PrimaryBold
 		Hud._cachedMonoFont = Theme.Fonts.Mono
 		Hud._widthEpoch += 1
 		table.clear(Hud._textWidthCache)
@@ -4465,7 +4605,7 @@ __modules["Containers/Hud"] = function()
 		local keybindOuter = Theme.create("Frame", {
 			Name = "KeybindList",
 			Position = UDim2.new(0, 12, 0.40, 0),
-			Size = UDim2.fromOffset(210, 0),
+			Size = UDim2.fromOffset(KEYBIND_LAYOUT.DefaultWidth, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
@@ -4525,6 +4665,7 @@ __modules["Containers/Hud"] = function()
 			TextSize = 10,
 			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.None,
 			ZIndex = Registry.zLayers.Hud + 3,
 			Parent = keybindHeader,
 		}, {
@@ -4565,6 +4706,7 @@ __modules["Containers/Hud"] = function()
 			TextSize = 11,
 			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.None,
 			Visible = true,
 			ZIndex = Registry.zLayers.Hud + 2,
 			Parent = keybindBody,
@@ -4740,9 +4882,11 @@ __modules["Containers/Hud"] = function()
 
 		if config.Lowercase ~= nil then
 			Hud._keybindLowercase = config.Lowercase == true
+			rowsChanged = true
 		end
 		if config.Title ~= nil then
 			Hud._keybindRawTitle = config.Title
+			rowsChanged = true
 		end
 		if config.Draggable ~= nil then
 			Hud._keybindDraggable = config.Draggable == true
@@ -4750,9 +4894,26 @@ __modules["Containers/Hud"] = function()
 		if config.Position ~= nil and Registry.keybindFrame then
 			Registry.keybindFrame.Position = config.Position
 		end
-		if type(config.Width) == "number" and Registry.keybindFrame then
-			local clampedWidth = math.max(150, math.round(config.Width))
-			Registry.keybindFrame.Size = UDim2.fromOffset(clampedWidth, 0)
+		if type(config.Width) == "number" and config.Width == config.Width then
+			local nextBaseWidth = normalizeKeybindWidth(config.Width) or KEYBIND_LAYOUT.DefaultWidth
+			if nextBaseWidth ~= Hud._keybindBaseWidth then
+				Hud._keybindBaseWidth = nextBaseWidth
+				rowsChanged = true
+			end
+		end
+		if config.AutoWidth ~= nil then
+			local nextAutoWidth = config.AutoWidth == true
+			if nextAutoWidth ~= Hud._keybindAutoWidth then
+				Hud._keybindAutoWidth = nextAutoWidth
+				rowsChanged = true
+			end
+		end
+		if type(config.MaxWidth) == "number" and config.MaxWidth == config.MaxWidth then
+			local nextMaxWidth = normalizeKeybindWidth(config.MaxWidth)
+			if nextMaxWidth ~= Hud._keybindMaxWidth then
+				Hud._keybindMaxWidth = nextMaxWidth
+				rowsChanged = true
+			end
 		end
 		if config.ShowMode ~= nil then
 			local nextShowMode = config.ShowMode == true
@@ -4772,6 +4933,7 @@ __modules["Containers/Hud"] = function()
 				Theme.registerFont(Hud._emptyLabel, config.FontRole)
 			end
 			entryTypographyDirty = true
+			rowsChanged = true
 		end
 		if type(config.TextSize) == "number" and config.TextSize == config.TextSize then
 			Hud._keybindTextSize = config.TextSize
@@ -4810,6 +4972,7 @@ __modules["Containers/Hud"] = function()
 		if config.HeaderTextSize ~= nil then
 			if Hud._keybindHeaderTitle and Theme.setInstanceTextSize(Hud._keybindHeaderTitle, config.HeaderTextSize, true) then
 				styleChanged = true
+				rowsChanged = true
 			end
 		end
 		if config.HeaderAlignment ~= nil or config.CenterHeader ~= nil then
@@ -4821,6 +4984,8 @@ __modules["Containers/Hud"] = function()
 		end
 		if styleChanged then
 			Hud.applyKeybindHeaderLayout()
+		else
+			refreshKeybindHeaderTitle()
 		end
 		if rowsChanged then
 			syncKeybindColumnWidths(true)
@@ -4828,7 +4993,6 @@ __modules["Containers/Hud"] = function()
 		if config.AutoHide ~= nil then
 			Hud.setKeybindAutoHide(config.AutoHide)
 		end
-		refreshKeybindHeaderTitle()
 	end
 
 	function Hud.updateKeybind(keyPicker: any)
@@ -4906,7 +5070,7 @@ __modules["Containers/Hud"] = function()
 			TextSize = 12,
 			FontFace = Theme.Fonts.Primary,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextTruncate = Hud._keybindNameTruncate,
 			ZIndex = Registry.zLayers.Hud + 2,
 			Parent = rowFrame,
 		}, {
@@ -4996,13 +5160,7 @@ __modules["Containers/Hud"] = function()
 			)
 		end
 		if Registry.keybindFrame ~= nil then
-			Registry.keybindFrame.Position = Common.clampFramePosition(
-				Registry.keybindFrame,
-				Registry.keybindFrame.Position,
-				nil,
-				viewport,
-				8
-			)
+			clampKeybindToViewport(Hud._keybindPanelWidth)
 		end
 	end
 
