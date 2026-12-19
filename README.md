@@ -401,6 +401,7 @@ local ModeDrop = Group:AddDropdown("AimMode", {
 	MaxVisibleItems = 8,
 	SpecialType = nil, -- "Player" or "Team" (auto-updates live from Players/Teams services)
 	ExcludeLocalPlayer = false, -- Applies when SpecialType == "Player"
+	PreserveValueCase = nil, -- Defaults to true when SpecialType == "Player", false otherwise
 	Tooltip = "Select targeting priority",
 	Ignore = false,
 	Callback = function(value) end, -- string? for single; { [string]: boolean } for Multi
