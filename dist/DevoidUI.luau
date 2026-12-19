@@ -7534,6 +7534,12 @@ __modules["Components/Widgets/Dropdown"] = function()
 		local isMulti = config.Multi == true
 		local isCompact = config.Compact == true
 		local maxVisibleItems = config.MaxVisibleItems or 8
+		local preserveValueCase = if config.PreserveValueCase ~= nil
+			then config.PreserveValueCase == true
+			else config.SpecialType == "Player"
+		local function formatValueText(rawValue: string): string
+			return if preserveValueCase then rawValue else Common.formatText(rawValue)
+		end
 		local valuesList: { string }
 		if config.SpecialType == "Player" then
 			valuesList = collectPlayerNames(config.ExcludeLocalPlayer == true, nil)
@@ -7689,7 +7695,7 @@ __modules["Components/Widgets/Dropdown"] = function()
 			if not isMulti then
 				valueLabel.Text = if dropdownObject.Value == nil
 					then "--"
-					else Common.formatText(tostring(dropdownObject.Value))
+					else formatValueText(tostring(dropdownObject.Value))
 				local isPlaceholder = valueLabel.Text == "--"
 				Theme.register(valueLabel, {
 					TextColor3 = if isPlaceholder then "TextMuted" else "TextPrimary",
@@ -7700,7 +7706,7 @@ __modules["Components/Widgets/Dropdown"] = function()
 			local selected: { string } = {}
 			for _, itemName in dropdownObject.Values do
 				if dropdownObject.Value[itemName] then
-					table.insert(selected, Common.formatText(itemName))
+					table.insert(selected, formatValueText(itemName))
 				end
 			end
 
@@ -8108,7 +8114,7 @@ __modules["Components/Widgets/Dropdown"] = function()
 						LayoutOrder = orderIndex,
 						Size = UDim2.new(1, 0, 0, optionHeight),
 						AutoButtonColor = false,
-						Text = Common.formatText(itemName),
+						Text = formatValueText(itemName),
 						TextSize = 12,
 						FontFace = Theme.Fonts.Primary,
 						TextXAlignment = Enum.TextXAlignment.Left,
