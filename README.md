@@ -307,7 +307,7 @@ local ok, err = Loader:Wait()
 | `Library:SetWatermarkVisibility(visible: boolean)` | Shows/hides watermark and shifts `TopLeft` toast offset automatically. |
 | `Library:SetKeybindListVisibility(visible: boolean)` | Shows/hides the active keybinds HUD. |
 | `Library:SetKeybindAutoHide(enabled: boolean)` | Hides keybind HUD when no binds are active and menu is closed. |
-| `Library:SetKeybindListConfig(config: KeybindListConfig)` | Configures keybind HUD `{ Title, Position, AutoHide, Draggable, Lowercase, Width, AccentColor, ShowMode, TextSize, FontRole }` with borderless `[key]` tokens aligned to the widest active mode. |
+| `Library:SetKeybindListConfig(config: KeybindListConfig)` | Configures keybind HUD `{ Title, Position, AutoHide, Draggable, Lowercase, Width, AutoWidth, MaxWidth, AccentColor, ShowMode, TextSize, FontRole }` with dynamic expansion enabled by default (`AutoWidth = true`), borderless `[key]` tokens aligned to the widest active mode, and `Width` acting as the minimum width (or fixed width when `AutoWidth = false`). |
 | `Library:AddToolTip(infoStr: string, hoverInstance: GuiObject)` | Binds a floating tooltip to any custom `GuiObject`. |
 | `Library:UpdateDependencyBoxes()` | Manually re-evaluates all registered `DependencyBox` rules. |
 | `Library:OnUnload(callback: () -> ())` | Registers a teardown callback invoked during `Library:Unload()`. |
@@ -735,7 +735,9 @@ Library:SetKeybindListConfig({
 	AutoHide = true,
 	Draggable = true,
 	Lowercase = false,
-	Width = 220,
+	Width = 220, -- Minimum width when AutoWidth = true (default); exact fixed width when AutoWidth = false
+	AutoWidth = true, -- Expands dynamically to fit long labels without clipping or ellipsis
+	MaxWidth = 0, -- Optional cap in px (> 0); 0 disables cap
 	Position = UDim2.new(0, 12, 0.40, 0),
 	ShowMode = true, -- Aligns borderless `[key]` + mode columns dynamically to the widest active mode
 	AccentColor = Color3.fromRGB(0, 229, 240),
