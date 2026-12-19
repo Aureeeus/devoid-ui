@@ -5662,6 +5662,37 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 
 		lib:Unload()
 	end)
+
+	test("assigns strictly increasing LayoutOrder to KeybindList rows in registration order", function()
+		local lib = loadDevoidBundle(env)
+		local win = lib:CreateWindow({ Title = "KeybindOrderTest", AutoShow = true, FlipAnimation = false })
+		local grp = win:AddTab("Main"):AddLeftGroupbox("Binds")
+
+		grp:AddToggle("FirstT", { Text = "First", Default = false }):AddKeyPicker("OrderFirst", { Default = "Q", Mode = "Toggle", SyncToggleState = true })
+		grp:AddToggle("HiddenT", { Text = "Hidden", Default = false }):AddKeyPicker("OrderHidden", { Default = "W", Mode = "Toggle", NoUI = true })
+		grp:AddToggle("SecondT", { Text = "Second", Default = false }):AddKeyPicker("OrderSecond", { Default = "E", Mode = "Toggle", SyncToggleState = true })
+		grp:AddToggle("ThirdT", { Text = "Third", Default = false }):AddKeyPicker("OrderThird", { Default = "R", Mode = "Toggle", SyncToggleState = true })
+
+		local emptyLabel = findDescendantByName(lib.KeybindFrame, "EmptyState")
+		local row1 = findDescendantByName(lib.KeybindFrame, "KeyRow_OrderFirst")
+		local row2 = findDescendantByName(lib.KeybindFrame, "KeyRow_OrderSecond")
+		local row3 = findDescendantByName(lib.KeybindFrame, "KeyRow_OrderThird")
+		assertEqual(emptyLabel.LayoutOrder, 0, "EmptyState should remain at LayoutOrder 0")
+		assertEqual(row1.LayoutOrder, 1, "First registered keybind row should have LayoutOrder 1")
+		assertEqual(row2.LayoutOrder, 2, "Second visible keybind row should have LayoutOrder 2 without gaps from NoUI")
+		assertEqual(row3.LayoutOrder, 3, "Third visible keybind row should have LayoutOrder 3")
+
+		lib:Unload()
+
+		-- Re-initialization resets monotonic counter back to 1
+		local lib2 = loadDevoidBundle(env)
+		local win2 = lib2:CreateWindow({ Title = "KeybindOrderReset", AutoShow = true, FlipAnimation = false })
+		local grp2 = win2:AddTab("Main"):AddLeftGroupbox("Binds")
+		grp2:AddToggle("ResetT", { Text = "Reset", Default = false }):AddKeyPicker("OrderAfterReset", { Default = "F", Mode = "Toggle", SyncToggleState = true })
+		local resetRow = findDescendantByName(lib2.KeybindFrame, "KeyRow_OrderAfterReset")
+		assertEqual(resetRow.LayoutOrder, 1, "Hud.reset should reset keybind LayoutOrder counter to 1")
+		lib2:Unload()
+	end)
 end)
 
 print("\n=======================================================")
