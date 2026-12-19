@@ -100,6 +100,8 @@ export type KeybindListConfig = {
 	Draggable: boolean?,
 	Lowercase: boolean?,
 	Width: number?,
+	AutoWidth: boolean?,
+	MaxWidth: number?,
 	AccentColor: Color3?,
 	ShowMode: boolean?,
 	TextSize: number?,
