@@ -4272,8 +4272,8 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 
 		local filterBox = findDescendantLocal(openPopover, function(c) return c.ClassName == "TextBox" end)
 		assertTrue(filterBox ~= nil and scrollInst ~= nil, "Searchable dropdown should expose TextBox and ScrollingFrame")
-		local initialAlphaBtn = findDescendantLocal(scrollInst, function(c) return c.ClassName == "TextButton" and c.Text == "alphaplayer" end)
-		assertTrue(initialAlphaBtn ~= nil, "Expected AlphaPlayer button in open dropdown")
+		local initialAlphaBtn = findDescendantLocal(scrollInst, function(c) return c.ClassName == "TextButton" and c.Text == "AlphaPlayer" end)
+		assertTrue(initialAlphaBtn ~= nil, "Expected AlphaPlayer button with preserved casing in open dropdown")
 
 		-- Simulate player joining while dropdown is open without typing filter first
 		local bravo = { Name = "BravoPlayer" }
@@ -4282,11 +4282,11 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 
 		assertFalse(openPopover.Destroyed, "PlayerAdded must NOT close open player dropdown")
 		assertTrue(openPopover.Parent == overlayLayer, "Open popover must remain mounted in OverlayLayer after PlayerAdded")
-		local reusedAlphaBtn = findDescendantLocal(scrollInst, function(c) return c.ClassName == "TextButton" and c.Text == "alphaplayer" end)
+		local reusedAlphaBtn = findDescendantLocal(scrollInst, function(c) return c.ClassName == "TextButton" and c.Text == "AlphaPlayer" end)
 		assertEqual(reusedAlphaBtn, initialAlphaBtn, "Existing player option row should be reused without reallocation")
 		local visibleAfterJoin = collectOptionTexts(scrollInst)
-		assertTrue(visibleAfterJoin["bravoplayer"] == true, "Newly joined player should appear immediately in open menu")
-		assertTrue(visibleAfterJoin["zetaplayer"] == true, "Existing player should remain visible in open menu")
+		assertTrue(visibleAfterJoin["BravoPlayer"] == true, "Newly joined player should appear with preserved casing in open menu")
+		assertTrue(visibleAfterJoin["ZetaPlayer"] == true, "Existing player should remain visible with preserved casing in open menu")
 
 		-- Type search filter while open, then fire PlayerAdded and PlayerRemoving
 		filterBox.Text = "player"
@@ -4297,8 +4297,8 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertFalse(openPopover.Destroyed, "PlayerAdded while filtering must keep dropdown open")
 		assertEqual(filterBox.Text, "player", "Search filter text must be preserved across PlayerAdded")
 		local visibleFilteredJoin = collectOptionTexts(scrollInst)
-		assertTrue(visibleFilteredJoin["bravoplayer"] == true, "Filtered list should include matching player")
-		assertNil(visibleFilteredJoin["charliehero"], "Filtered list should hide non-matching joined player")
+		assertTrue(visibleFilteredJoin["BravoPlayer"] == true, "Filtered list should include matching player")
+		assertNil(visibleFilteredJoin["CharlieHero"], "Filtered list should hide non-matching joined player")
 
 		-- Remove currently selected ZetaPlayer while menu stays open
 		for i = #mockPlayers, 1, -1 do
@@ -4311,8 +4311,8 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		assertFalse(openPopover.Destroyed, "PlayerRemoving must NOT close open player dropdown")
 		assertNil(playerDrop.Value, "Removing selected ZetaPlayer with AllowNull should reset Value to nil")
 		local visibleAfterLeave = collectOptionTexts(scrollInst)
-		assertNil(visibleAfterLeave["zetaplayer"], "Departed player should be removed from open menu")
-		assertTrue(visibleAfterLeave["alphaplayer"] == true, "Remaining matching players should stay visible")
+		assertNil(visibleAfterLeave["ZetaPlayer"], "Departed player should be removed from open menu")
+		assertTrue(visibleAfterLeave["AlphaPlayer"] == true, "Remaining matching players should stay visible")
 
 		-- Re-clicking the dropdown trigger (InputBegan + MouseButton1Click) must toggle-close without snapping back open
 		openPopover.AbsolutePosition = { X = 0, Y = 50 }
@@ -5544,6 +5544,121 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 		-- Width = 0 resets base floor back to 210px when content is short
 		lib:SetKeybindListConfig({ Title = "keys", HeaderTextSize = 10, Width = 0 })
 		assertEqual(kbFrame.Size.X.Offset, 210, "Width = 0 should reset base width floor to 210px")
+
+		lib:Unload()
+	end)
+
+	test("preserves actual player name casing by default and supports PreserveValueCase customization", function()
+		local function findDescendant(root: any, predicate: (any) -> boolean): any
+			if root == nil then
+				return nil
+			end
+			for _, child in root:GetDescendants() do
+				if predicate(child) then
+					return child
+				end
+			end
+			return nil
+		end
+
+		local function findValueLabel(dropObj: any): any
+			return findDescendant(dropObj.Container, function(inst)
+				return inst.ClassName == "TextLabel" and inst.Parent ~= dropObj.Container and inst.Name ~= "DropdownChevron"
+			end)
+		end
+
+		local function getOptionTexts(overlayLayer: any): { [string]: boolean }
+			local texts: { [string]: boolean } = {}
+			local scroll = findDescendant(overlayLayer, function(inst) return inst.ClassName == "ScrollingFrame" and not inst.Destroyed end)
+			if scroll ~= nil then
+				for _, child in scroll:GetDescendants() do
+					if child.ClassName == "TextButton" and child.Visible then
+						texts[child.Text] = true
+					end
+				end
+			end
+			return texts
+		end
+
+		local lib = loadDevoidBundle(env)
+		local win = lib:CreateWindow({ Title = "CaseTest", AutoShow = true, FlipAnimation = false })
+		local grp = win:AddTab("Main"):AddLeftGroupbox("Targets")
+		local overlayLayer = findDescendantByName(win.MainFrame.Parent, "OverlayLayer")
+
+		-- 1. Default SpecialType = "Player" preserves exact casing even when Window.Lowercase = true
+		local defaultPlayer = grp:AddDropdown("DefaultPlayerCase", {
+			Text = "Target",
+			Values = {},
+			SpecialType = "Player",
+			ExcludeLocalPlayer = true,
+			Default = "AlphaPlayer",
+		})
+		assertEqual(findValueLabel(defaultPlayer).Text, "AlphaPlayer", "Single player summary should preserve case by default")
+		local defaultTrigger = findDescendant(defaultPlayer.Container, function(inst) return inst.ClassName == "TextButton" end)
+		defaultTrigger.MouseButton1Click:Fire()
+		local defaultTexts = getOptionTexts(overlayLayer)
+		assertTrue(defaultTexts["AlphaPlayer"] == true and defaultTexts["ZetaPlayer"] == true, "Player dropdown options should preserve case by default")
+		defaultTrigger.MouseButton1Click:Fire()
+
+		-- 2. Multi-select player dropdown also preserves case in summary and rows
+		local multiPlayer = grp:AddDropdown("MultiPlayerCase", {
+			Text = "Targets",
+			Values = {},
+			SpecialType = "Player",
+			ExcludeLocalPlayer = true,
+			Multi = true,
+			Default = { "AlphaPlayer", "ZetaPlayer" },
+		})
+		local multiValueLabel = findValueLabel(multiPlayer)
+		assertEqual(multiValueLabel.Text, "AlphaPlayer, ZetaPlayer", "Multi player summary should preserve case by default")
+
+		-- 3. PreserveValueCase = false opts Player dropdown back into Common.formatText (lowercase)
+		local lowerPlayer = grp:AddDropdown("LowerPlayerCase", {
+			Text = "Lower Target",
+			Values = {},
+			SpecialType = "Player",
+			ExcludeLocalPlayer = true,
+			PreserveValueCase = false,
+			Default = "AlphaPlayer",
+		})
+		assertEqual(findValueLabel(lowerPlayer).Text, "alphaplayer", "PreserveValueCase = false should lowercase single summary")
+		local lowerTrigger = findDescendant(lowerPlayer.Container, function(inst) return inst.ClassName == "TextButton" end)
+		lowerTrigger.MouseButton1Click:Fire()
+		local lowerTexts = getOptionTexts(overlayLayer)
+		assertTrue(lowerTexts["alphaplayer"] == true and lowerTexts["zetaplayer"] == true, "PreserveValueCase = false should lowercase player options")
+		lowerTrigger.MouseButton1Click:Fire()
+
+		-- 4. Non-Player dropdown keeps lowercase default and supports PreserveValueCase = true opt-in
+		local regularLower = grp:AddDropdown("RegularLowerCase", {
+			Text = "Mode",
+			Values = { "HeadShot", "BodyShot" },
+			Default = "HeadShot",
+		})
+		assertEqual(findValueLabel(regularLower).Text, "headshot", "Non-Player dropdown should keep lowercase default")
+
+		local regularPreserved = grp:AddDropdown("RegularPreservedCase", {
+			Text = "Mode Exact",
+			Values = { "HeadShot", "BodyShot" },
+			Default = "HeadShot",
+			PreserveValueCase = true,
+		})
+		assertEqual(findValueLabel(regularPreserved).Text, "HeadShot", "PreserveValueCase = true should preserve non-Player dropdown values")
+
+		-- 5. Case-insensitive filtering still matches preserved-case player names
+		local filterPlayer = grp:AddDropdown("FilterPlayerCase", {
+			Text = "Search Target",
+			Values = {},
+			SpecialType = "Player",
+			ExcludeLocalPlayer = true,
+			Searchable = true,
+		})
+		local filterTrigger = findDescendant(filterPlayer.Container, function(inst) return inst.ClassName == "TextButton" end)
+		filterTrigger.MouseButton1Click:Fire()
+		local searchBox = findDescendant(overlayLayer, function(inst) return inst.ClassName == "TextBox" end)
+		searchBox.Text = "alpha"
+		local filteredTexts = getOptionTexts(overlayLayer)
+		assertTrue(filteredTexts["AlphaPlayer"] == true, "Case-insensitive filter should match preserved-case AlphaPlayer")
+		assertNil(filteredTexts["ZetaPlayer"], "Non-matching player should remain filtered out")
 
 		lib:Unload()
 	end)
