@@ -1198,7 +1198,6 @@ __modules["Core/Theme"] = function()
 
 	function Theme.refreshTextSizes(dirtyRoles: { [string]: boolean }?)
 		local deadInstances: { Instance } = {}
-		local updatedAny = false
 		if dirtyRoles ~= nil then
 			for roleName in dirtyRoles do
 				local bucket = Registry.textSizeRoleIndex[roleName]
@@ -1214,7 +1213,6 @@ __modules["Core/Theme"] = function()
 					if binding ~= nil and binding.override == nil then
 						local target = instance :: any
 						target.TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, nil)
-						updatedAny = true
 					end
 				end
 			end
@@ -1226,13 +1224,10 @@ __modules["Core/Theme"] = function()
 				end
 				local target = instance :: any
 				target.TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, binding.override)
-				updatedAny = true
 			end
 		end
 		Theme.unbindInstances(deadInstances)
-		if updatedAny then
-			notifyTextLayoutCallbacks()
-		end
+		notifyTextLayoutCallbacks()
 	end
 
 	function Theme.setTextScale(scale: number): boolean
@@ -1629,6 +1624,7 @@ __modules["Components/Common"] = function()
 
 	local Common = {}
 
+	Common.OUTER_BORDER_THICKNESS = 1
 	Common.HEADER_RULE_THICKNESS = 2
 
 	local CONTROL_DEPTH_COLOR_SEQUENCE = ColorSequence.new({
@@ -1766,14 +1762,15 @@ __modules["Components/Common"] = function()
 	end
 
 	function Common.addContainerBorders(parent: Frame, zIndex: number, includeTopOuter: boolean?)
-		addBorderEdge(parent, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), nil, "BorderOuter", zIndex)
-		addBorderEdge(parent, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, 1, 1, 0), Vector2.new(1, 0), "BorderOuter", zIndex)
-		addBorderEdge(parent, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, 1), Vector2.new(0, 1), "BorderOuter", zIndex)
+		local borderThickness = Common.OUTER_BORDER_THICKNESS
+		addBorderEdge(parent, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, borderThickness, 1, 0), nil, "BorderOuter", zIndex)
+		addBorderEdge(parent, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, borderThickness, 1, 0), Vector2.new(1, 0), "BorderOuter", zIndex)
+		addBorderEdge(parent, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, borderThickness), Vector2.new(0, 1), "BorderOuter", zIndex)
 		if includeTopOuter then
-			addBorderEdge(parent, "OuterBorderTop", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), nil, "BorderOuter", zIndex)
+			addBorderEdge(parent, "OuterBorderTop", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, borderThickness), nil, "BorderOuter", zIndex)
 		end
-		local innerTopOffset = if includeTopOuter then 1 + Common.HEADER_RULE_THICKNESS else 1
-		Common.addInnerBorders(parent, innerTopOffset, 1, zIndex)
+		local innerTopOffset = if includeTopOuter then borderThickness + Common.HEADER_RULE_THICKNESS else borderThickness
+		Common.addInnerBorders(parent, innerTopOffset, borderThickness, zIndex)
 	end
 
 	function Common.addAccentRule(
@@ -2038,10 +2035,11 @@ __modules["Components/Common"] = function()
 		return math.max(minHeight, textSize + padding)
 	end
 
-	-- Single source of truth for Groupbox and Tabbox top clearance so paired columns align on the same Y baseline.
-	function Common.computeGroupHeaderMetrics(headerTextSize: number): (number, number)
+	-- Single source of truth for Groupbox and Tabbox top clearance so their 2px accent bars align on the same Y baseline.
+	function Common.computeGroupHeaderMetrics(headerTextSize: number, hasTopOuterBorder: boolean?): (number, number)
 		local headerHeight = Common.computeLineHeight(headerTextSize, 4, 18)
-		local topPadding = math.max(8, math.floor(headerHeight / 2) - 1)
+		local accentBaselineY = math.max(8, math.floor(headerHeight / 2) - 1)
+		local topPadding = if hasTopOuterBorder then accentBaselineY - Common.OUTER_BORDER_THICKNESS else accentBaselineY
 		return headerHeight, topPadding
 	end
 
@@ -8501,12 +8499,13 @@ __modules["Containers/Groupbox"] = function()
 		local displayTitle = Common.formatText(title)
 		local searchTitle = string.lower(title)
 
+		local includeTopOuter = false
 		local boxOuter, boxPadding, boxInner = Common.createBoxContainer(
 			parentColumn,
 			"Groupbox_" .. displayTitle,
 			layoutOrder,
 			false,
-			false,
+			includeTopOuter,
 			Registry.zLayers.Base + 2
 		)
 
@@ -8533,7 +8532,7 @@ __modules["Containers/Groupbox"] = function()
 
 		local lastHeaderHeight = -1
 		local function syncGroupboxHeaderSpacing()
-			local headerHeight, topPadding = Common.computeGroupHeaderMetrics(headerTitle.TextSize)
+			local headerHeight, topPadding = Common.computeGroupHeaderMetrics(headerTitle.TextSize, includeTopOuter)
 			if headerHeight == lastHeaderHeight then
 				return
 			end
@@ -8581,28 +8580,31 @@ __modules["Containers/Tabbox"] = function()
 
 	function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: string?, layoutOrder: number)
 		-- Render borders above TabStrip buttons so opaque tab headers never overwrite the 2px frame outline.
+		local includeTopOuter = true
 		local boxOuter, boxPadding, boxInner = Common.createBoxContainer(
 			parentColumn,
 			"Tabbox_" .. tostring(title or layoutOrder),
 			layoutOrder,
 			true,
-			true,
+			includeTopOuter,
 			Registry.zLayers.Base + 5
 		)
 
-		local headerTopOffset = 1 + Common.HEADER_RULE_THICKNESS
+		local borderInset = Common.OUTER_BORDER_THICKNESS
+		local sideFrameThickness = borderInset * 2
+		local headerTopOffset = borderInset + Common.HEADER_RULE_THICKNESS
 		Common.addAccentRule(
 			boxInner,
 			"HighlightBar",
-			UDim2.fromOffset(1, 1),
-			UDim2.new(1, -2, 0, Common.HEADER_RULE_THICKNESS),
+			UDim2.fromOffset(borderInset, borderInset),
+			UDim2.new(1, -sideFrameThickness, 0, Common.HEADER_RULE_THICKNESS),
 			Registry.zLayers.Base + 4
 		)
 
 		local tabStrip = Theme.create("Frame", {
 			Name = "TabStrip",
-			Position = UDim2.fromOffset(2, headerTopOffset),
-			Size = UDim2.new(1, -4, 0, 0),
+			Position = UDim2.fromOffset(sideFrameThickness, headerTopOffset),
+			Size = UDim2.new(1, -(sideFrameThickness * 2), 0, 0),
 			BackgroundTransparency = 1,
 			ZIndex = Registry.zLayers.Base + 2,
 			Parent = boxInner,
@@ -8620,7 +8622,7 @@ __modules["Containers/Tabbox"] = function()
 
 		local function syncTabboxLayout()
 			local headerTextSize = Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
-			local _, nextTopPadding = Common.computeGroupHeaderMetrics(headerTextSize)
+			local _, nextTopPadding = Common.computeGroupHeaderMetrics(headerTextSize, includeTopOuter)
 			if nextTopPadding ~= lastTopPadding then
 				lastTopPadding = nextTopPadding
 				boxPadding.PaddingTop = UDim.new(0, nextTopPadding)
@@ -8631,7 +8633,7 @@ __modules["Containers/Tabbox"] = function()
 				return
 			end
 			lastStripHeight = stripHeight
-			tabStrip.Size = UDim2.new(1, -4, 0, stripHeight)
+			tabStrip.Size = UDim2.new(1, -(sideFrameThickness * 2), 0, stripHeight)
 			for _, subtab in subtabOrder do
 				subtab.Body.Position = UDim2.fromOffset(0, stripHeight + headerTopOffset)
 			end
