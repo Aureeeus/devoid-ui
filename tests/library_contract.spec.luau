@@ -5693,6 +5693,246 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 		assertEqual(resetRow.LayoutOrder, 1, "Hud.reset should reset keybind LayoutOrder counter to 1")
 		lib2:Unload()
 	end)
+
+	test("supports generic SaveManager custom data hooks with backwards compatibility", function()
+		local lib = loadDevoidBundle(env)
+		local saveManager = lib.SaveManager
+		saveManager:SetFolder("DevoidCustomHookTest")
+		saveManager:SetSubFolder("settings")
+
+		local panelPos = { xs = 0, xo = 120, ys = 0, yo = 88 }
+		local enabledFlag = false
+		local zeroCount = 0
+		local emptyText = ""
+		local omittedValue: any = nil
+		local missingInFileCalled = false
+		local receivedPanel: any = nil
+		local receivedFlag: any = nil
+		local receivedZero: any = nil
+		local receivedText: any = nil
+
+		saveManager:RegisterCustomData("hudPanel", function()
+			return panelPos
+		end, function(val)
+			receivedPanel = val
+		end)
+		saveManager:RegisterCustomData("falseFlag", function()
+			return enabledFlag
+		end, function(val)
+			receivedFlag = val
+		end)
+		saveManager:RegisterCustomData("zeroCount", function()
+			return zeroCount
+		end, function(val)
+			receivedZero = val
+		end)
+		saveManager:RegisterCustomData("emptyText", function()
+			return emptyText
+		end, function(val)
+			receivedText = val
+		end)
+		saveManager:RegisterCustomData("omittedKey", function()
+			return omittedValue
+		end, function()
+			missingInFileCalled = true
+		end)
+
+		local saveOk, savedName = saveManager:Save("custom_cfg")
+		assertTrue(saveOk, tostring(savedName))
+
+		local rawJson = virtualFiles[saveManager:GetConfigPath("custom_cfg")]
+		assertTrue(rawJson ~= nil, "Expected saved JSON file")
+		local decoded = parseJson(rawJson)
+		assertEqual(decoded.version, 1, "Schema version must stay 1")
+		assertTrue(type(decoded.custom) == "table", "Expected custom table in saved payload")
+		assertNil(decoded.custom.omittedKey, "Getter returning nil must omit key from payload.custom")
+		assertEqual(decoded.custom.falseFlag, false, "Boolean false must be persisted")
+		assertEqual(decoded.custom.zeroCount, 0, "Number 0 must be persisted")
+		assertEqual(decoded.custom.emptyText, "", "Empty string must be persisted")
+		assertEqual(decoded.custom.hudPanel.xo, 120, "Custom table field xo mismatch")
+
+		-- Inject an unknown custom key to confirm Load ignores keys without handlers.
+		decoded.custom.unregisteredKey = { foo = "bar" }
+		virtualFiles[saveManager:GetConfigPath("custom_cfg")] = encodeJsonValue(decoded)
+
+		local loadOk, loadErr = saveManager:Load("custom_cfg")
+		assertTrue(loadOk, tostring(loadErr))
+		assertEqual(receivedPanel.xo, 120, "hudPanel setter received wrong xo")
+		assertEqual(receivedPanel.yo, 88, "hudPanel setter received wrong yo")
+		assertEqual(receivedFlag, false, "falseFlag setter must receive false")
+		assertEqual(receivedZero, 0, "zeroCount setter must receive 0")
+		assertEqual(receivedText, "", "emptyText setter must receive empty string")
+		assertFalse(missingInFileCalled, "Setter must not be called for keys missing from file")
+
+		-- Verify legacy JSON without payload.custom loads cleanly.
+		local legacyPath = saveManager:GetConfigPath("legacy_cfg")
+		virtualFiles[legacyPath] = encodeJsonValue({ version = 1, objects = {} })
+		local legacyOk, legacyErr = saveManager:Load("legacy_cfg")
+		assertTrue(legacyOk, tostring(legacyErr))
+
+		-- Verify empty/all-nil custom data omits payload.custom completely.
+		saveManager:UnregisterCustomData("hudPanel")
+		saveManager:UnregisterCustomData("falseFlag")
+		saveManager:UnregisterCustomData("zeroCount")
+		saveManager:UnregisterCustomData("emptyText")
+		local emptySaveOk, emptySaveErr = saveManager:Save("all_nil_cfg")
+		assertTrue(emptySaveOk, tostring(emptySaveErr))
+		local allNilDecoded = parseJson(virtualFiles[saveManager:GetConfigPath("all_nil_cfg")])
+		assertNil(allNilDecoded.custom, "payload.custom must be omitted when all getters return nil")
+
+		-- Unregister cleanup and keep registered keys intact across Library:Unload().
+		saveManager:RegisterCustomData("persistsAcrossUnload", function()
+			return 42
+		end, function() end)
+		-- Invalid registration args must fail explicitly instead of silently dropping data.
+		local badKeyOk = pcall(function()
+			saveManager:RegisterCustomData("", function() return 1 end, function() end)
+		end)
+		assertFalse(badKeyOk, "RegisterCustomData must reject empty string key")
+		local badGetterOk = pcall(function()
+			saveManager:RegisterCustomData("bad", nil :: any, function() end)
+		end)
+		assertFalse(badGetterOk, "RegisterCustomData must reject non-function getter")
+		local badSetterOk = pcall(function()
+			saveManager:RegisterCustomData("bad", function() return 1 end, nil :: any)
+		end)
+		assertFalse(badSetterOk, "RegisterCustomData must reject non-function setter")
+
+		-- Re-entrant unregister inside an earlier getter must not crash Save.
+		saveManager:RegisterCustomData("aaaMutator", function()
+			saveManager:UnregisterCustomData("zzzTarget")
+			return "ok"
+		end, function() end)
+		saveManager:RegisterCustomData("zzzTarget", function()
+			error("Should not be called after unregister by aaaMutator")
+		end, function() end)
+		local reentrantOk, reentrantErr = saveManager:Save("reentrant_cfg")
+		assertTrue(reentrantOk, tostring(reentrantErr))
+		saveManager:UnregisterCustomData("aaaMutator")
+
+		lib:Unload()
+		assertTrue(saveManager.CustomData.persistsAcrossUnload ~= nil, "Library:Unload must not silently drop CustomData keys")
+		saveManager:UnregisterCustomData("omittedKey")
+		saveManager:UnregisterCustomData("persistsAcrossUnload")
+	end)
+
+	test("fires HUD OnPositionChanged once per real drag, ignores clicks and A->B->A, and clamps positions", function()
+		local lib = loadDevoidBundle(env)
+		local win = lib:CreateWindow({ Title = "HudDragTest", AutoShow = true, FlipAnimation = false })
+		local screenGui = win.MainFrame.Parent
+		screenGui.AbsoluteSize = { X = 1280, Y = 720 }
+
+		local wmFrame = lib.WatermarkFrame
+		local kbFrame = lib.KeybindFrame
+		local kbHeader = findDescendantByName(kbFrame, "Header")
+		wmFrame.AbsoluteSize = { X = 180, Y = 20 }
+		kbFrame.AbsoluteSize = { X = 210, Y = 80 }
+		wmFrame.AnchorPoint = { X = 0, Y = 0 }
+		kbFrame.AnchorPoint = { X = 0, Y = 0 }
+
+		local wmChanges = {}
+		local kbChanges = {}
+
+		lib:SetWatermarkConfig({
+			Position = env.UDim2.fromOffset(5000, -400),
+			OnPositionChanged = function(pos)
+				table.insert(wmChanges, pos)
+			end,
+		})
+		-- Clamped immediately to 1280-180-8=1092, 8 without firing OnPositionChanged.
+		assertEqual(wmFrame.Position.X.Offset, 1092, "Watermark out-of-bounds X must clamp immediately")
+		assertEqual(wmFrame.Position.Y.Offset, 8, "Watermark out-of-bounds Y must clamp immediately")
+		assertEqual(#wmChanges, 0, "Programmatic Watermark Position must not fire OnPositionChanged")
+
+		lib:SetKeybindListConfig({
+			Position = env.UDim2.fromOffset(-500, 4000),
+			OnPositionChanged = function(pos)
+				table.insert(kbChanges, pos)
+			end,
+		})
+		assertEqual(kbFrame.Position.X.Offset, 8, "KeybindList out-of-bounds X must clamp immediately")
+		assertEqual(kbFrame.Position.Y.Offset, 632, "KeybindList out-of-bounds Y must clamp immediately")
+		assertEqual(#kbChanges, 0, "Programmatic KeybindList Position must not fire OnPositionChanged")
+
+		-- ClampFramePosition helper for custom external HUD panels.
+		local customPanel = makeMockInstance("Frame")
+		customPanel.AbsoluteSize = { X = 200, Y = 100 }
+		customPanel.AnchorPoint = { X = 0, Y = 0 }
+		local clampedCustom = lib:ClampFramePosition(customPanel, env.UDim2.fromOffset(1500, 900), 10)
+		assertEqual(clampedCustom.X.Offset, 1070, "Library:ClampFramePosition X clamp mismatch")
+		assertEqual(clampedCustom.Y.Offset, 610, "Library:ClampFramePosition Y clamp mismatch")
+
+		-- Reset to safe interior coordinates for drag tests.
+		lib:SetWatermarkConfig({ Position = env.UDim2.fromOffset(100, 100) })
+		lib:SetKeybindListConfig({ Position = env.UDim2.fromOffset(100, 200) })
+
+		local uis = serviceInstances.UserInputService
+		local mb1 = env.Enum.UserInputType.MouseButton1
+		local mouseMove = env.Enum.UserInputType.MouseMovement
+
+		-- 1. Plain non-drag click on Watermark does NOT fire callback.
+		wmFrame.InputBegan:Fire({ UserInputType = mb1, Position = { X = 110, Y = 110 } })
+		uis.InputEnded:Fire({ UserInputType = mb1 }, false)
+		assertEqual(#wmChanges, 0, "Non-drag click on Watermark must not fire OnPositionChanged")
+
+		-- 2. A -> B -> A drag returns to startPosition and does NOT fire callback.
+		wmFrame.InputBegan:Fire({ UserInputType = mb1, Position = { X = 110, Y = 110 } })
+		uis.InputChanged:Fire({ UserInputType = mouseMove, Position = { X = 210, Y = 160 } })
+		uis.InputChanged:Fire({ UserInputType = mouseMove, Position = { X = 110, Y = 110 } })
+		uis.InputEnded:Fire({ UserInputType = mb1 }, false)
+		assertEqual(#wmChanges, 0, "A->B->A drag returning to start position must not fire OnPositionChanged")
+
+		-- 3. Real drag on Watermark fires exactly once on release, even if InputEnded repeats.
+		wmFrame.InputBegan:Fire({ UserInputType = mb1, Position = { X = 110, Y = 110 } })
+		uis.InputChanged:Fire({ UserInputType = mouseMove, Position = { X = 180, Y = 140 } })
+		uis.InputChanged:Fire({ UserInputType = mouseMove, Position = { X = 260, Y = 170 } })
+		assertEqual(#wmChanges, 0, "OnPositionChanged must not fire during drag moves")
+		uis.InputEnded:Fire({ UserInputType = mb1 }, false)
+		uis.InputEnded:Fire({ UserInputType = mb1 }, false)
+		assertEqual(#wmChanges, 1, "Real Watermark drag must fire OnPositionChanged exactly once")
+		assertEqual(wmChanges[1].X.Offset, 250, "Watermark final X offset mismatch")
+		assertEqual(wmChanges[1].Y.Offset, 160, "Watermark final Y offset mismatch")
+
+		-- 4. Real drag on KeybindList fires once; interrupted drag by Watermark also fires once.
+		kbHeader.InputBegan:Fire({ UserInputType = mb1, Position = { X = 120, Y = 210 } })
+		uis.InputChanged:Fire({ UserInputType = mouseMove, Position = { X = 220, Y = 260 } })
+		-- Interrupt KeybindList drag by starting a Watermark drag.
+		wmFrame.InputBegan:Fire({ UserInputType = mb1, Position = { X = 260, Y = 170 } })
+		assertEqual(#kbChanges, 1, "Interrupted KeybindList drag must fire OnPositionChanged once")
+		assertEqual(kbChanges[1].X.Offset, 200, "KeybindList interrupted X offset mismatch")
+		assertEqual(kbChanges[1].Y.Offset, 250, "KeybindList interrupted Y offset mismatch")
+
+		-- Mid-drag Library:Unload() must not fire stale drag-end callbacks.
+		uis.InputChanged:Fire({ UserInputType = mouseMove, Position = { X = 400, Y = 300 } })
+		lib:Unload()
+		assertEqual(#wmChanges, 1, "Library:Unload mid-drag must not fire stale OnPositionChanged callback")
+	end)
+
+	test("clamps HUD Position against updated Width in the same configure call", function()
+		local lib = loadDevoidBundle(env)
+		local win = lib:CreateWindow({ Title = "HudOrderTest", AutoShow = true, FlipAnimation = false })
+		local screenGui = win.MainFrame.Parent
+		screenGui.AbsoluteSize = { X = 1280, Y = 720 }
+
+		lib.WatermarkFrame.AbsoluteSize = { X = 100, Y = 20 }
+		lib.WatermarkFrame.AnchorPoint = { X = 0, Y = 0 }
+		lib:SetWatermarkConfig({
+			Width = 320,
+			Position = env.UDim2.fromOffset(1200, 50),
+		})
+		assertEqual(lib.WatermarkFrame.Position.X.Offset, 952, "Watermark must clamp against new Width (1280 - 320 - 8)")
+
+		lib.KeybindFrame.AbsoluteSize = { X = 150, Y = 80 }
+		lib.KeybindFrame.AnchorPoint = { X = 0, Y = 0 }
+		lib:SetKeybindListConfig({
+			Width = 300,
+			AutoWidth = false,
+			Position = env.UDim2.fromOffset(1200, 50),
+		})
+		assertEqual(lib.KeybindFrame.Position.X.Offset, 972, "KeybindList must clamp against new Width (1280 - 300 - 8)")
+
+		lib:Unload()
+	end)
 end)
 
 print("\n=======================================================")

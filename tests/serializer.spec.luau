@@ -177,6 +177,26 @@ describe("Serializer Config Encoding & Decoding", function()
 		assertFalse(ok, "Malformed payload should fail")
 		assertTrue(err ~= nil, "Expected error description")
 	end)
+
+	test("includes custom payload only when non-empty and stays compatible with legacy payloads", function()
+		local emptyPayload = Serializer.encodeConfigPayload({}, {}, nil, {})
+		assertNil(emptyPayload.custom, "Empty custom table should be omitted from payload")
+
+		local nilPayload = Serializer.encodeConfigPayload({}, {}, nil, nil)
+		assertNil(nilPayload.custom, "Nil custom table should be omitted from payload")
+
+		local customPayload = Serializer.encodeConfigPayload({}, {}, nil, {
+			watermark = { x = 12, y = 62 },
+			flag = false,
+		})
+		assertTrue(customPayload.custom ~= nil, "Non-empty custom table should be preserved")
+		assertEqual((customPayload.custom :: any).watermark.x, 12, "Custom watermark x mismatch")
+		assertEqual((customPayload.custom :: any).flag, false, "Custom false value should be preserved")
+
+		local okLegacy, errLegacy = Serializer.applyConfigPayload({ version = 1, objects = {} }, {}, {}, nil, makeMockColor :: any)
+		assertTrue(okLegacy, tostring(errLegacy))
+		assertNil(errLegacy)
+	end)
 end)
 
 print("\n=======================================================")
