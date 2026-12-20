@@ -1032,12 +1032,21 @@ function Common.clampFramePosition(
 	)
 end
 
+-- Compare scalar components directly so plain mock UDim2 tables match real Roblox userdata semantics.
+local function positionsEqual(left: UDim2, right: UDim2): boolean
+	return left.X.Scale == right.X.Scale
+		and left.X.Offset == right.X.Offset
+		and left.Y.Scale == right.Y.Scale
+		and left.Y.Offset == right.Y.Offset
+end
+
 function Common.makeDraggable(
 	dragHandle: GuiObject,
 	targetFrame: GuiObject,
 	canDrag: (() -> boolean)?,
 	getRenderedSize: (() -> Vector2)?,
-	onDragged: (() -> ())?
+	onDragged: (() -> ())?,
+	onDragEnd: ((position: UDim2) -> ())?
 )
 	dragHandle.InputBegan:Connect(function(input)
 		if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
@@ -1049,6 +1058,20 @@ function Common.makeDraggable(
 		local dragStartX = input.Position.X
 		local dragStartY = input.Position.Y
 		local startPosition = targetFrame.Position
+		local handleDragEnd: (() -> ())? = nil
+		if onDragEnd ~= nil then
+			local dragEnded = false
+			handleDragEnd = function()
+				if dragEnded or Registry.isUnloaded then
+					return
+				end
+				dragEnded = true
+				local endPosition = targetFrame.Position
+				if not positionsEqual(endPosition, startPosition) then
+					onDragEnd(endPosition)
+				end
+			end
+		end
 		Registry.beginDrag(targetFrame, function(pointerX: number, pointerY: number)
 			local candidate = UDim2.new(
 				startPosition.X.Scale,
@@ -1066,7 +1089,7 @@ function Common.makeDraggable(
 			if onDragged then
 				onDragged()
 			end
-		end)
+		end, handleDragEnd)
 	end)
 end
 

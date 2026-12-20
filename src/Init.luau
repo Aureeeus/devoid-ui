@@ -5,6 +5,7 @@ local Registry = require("./Core/Registry")
 local Theme = require("./Core/Theme")
 local Overlay = require("./Core/Overlay")
 local Icons = require("./Core/Icons")
+local Common = require("./Components/Common")
 local Window = require("./Containers/Window")
 local Hud = require("./Containers/Hud")
 local Loader = require("./Containers/Loader")
@@ -253,6 +254,21 @@ end
 function Library:SetKeybindListConfig(config: Types.KeybindListConfig)
 	ensureScreenGui()
 	Hud.configureKeybindList(config)
+end
+
+function Library:ClampFramePosition(
+	targetFrame: GuiObject,
+	position: UDim2,
+	margin: number?,
+	renderedSize: Vector2?
+): UDim2
+	return Common.clampFramePosition(
+		targetFrame,
+		position,
+		renderedSize,
+		Common.getViewportSize(Registry.screenGui or targetFrame),
+		margin
+	)
 end
 
 function Library:AddToolTip(infoStr: string, hoverInstance: GuiObject)

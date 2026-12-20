@@ -8,6 +8,8 @@ local Icons = require("../Core/Icons")
 local Common = require("../Components/Common")
 local Types = require("../Types")
 
+local HUD_VIEWPORT_MARGIN = 8
+
 local KEYBIND_LAYOUT = {
 	DefaultWidth = 210,
 	MinWidth = 150,
@@ -29,6 +31,7 @@ local Hud = {
 	_watermarkRawText = "devoid",
 	_watermarkWidth = nil :: number?,
 	_watermarkTextAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
+	_watermarkOnPositionChanged = nil :: ((position: UDim2) -> ())?,
 	_keybindHeader = nil :: Frame?,
 	_keybindHeaderRule = nil :: Frame?,
 	_keybindHeaderTitle = nil :: TextLabel?,
@@ -51,6 +54,7 @@ local Hud = {
 	_keybindKeycapFontRole = nil :: Types.FontRole?,
 	_keybindModeFontRole = nil :: Types.FontRole?,
 	_keybindHeaderAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
+	_keybindOnPositionChanged = nil :: ((position: UDim2) -> ())?,
 	_listedCount = 0,
 	_activeCount = 0,
 	_nextKeybindOrder = 0,
@@ -155,7 +159,7 @@ local function refreshKeybindHeaderTitle()
 	Hud._keybindHeaderTitle.Text = formatKeybindTitle(Hud._keybindRawTitle)
 end
 
-local syncKeybindColumnWidths: (forceRefresh: boolean?) -> ()
+local syncKeybindColumnWidths: (forceRefresh: boolean?, skipClamp: boolean?) -> ()
 
 local function computeRightMetaWidth(showMode: boolean, keycapWidth: number, modeWidth: number): number
 	local activeModeWidth = if showMode then modeWidth else 0
@@ -189,17 +193,30 @@ local function syncCachedFonts()
 	table.clear(Hud._pendingWidthKeys)
 end
 
+local function clampHudFrame(frame: Frame, position: UDim2, renderedSize: Vector2?): UDim2
+	return Common.clampFramePosition(
+		frame,
+		position,
+		renderedSize,
+		Common.getViewportSize(Registry.screenGui or frame),
+		HUD_VIEWPORT_MARGIN
+	)
+end
+
+local function getWatermarkRenderedSize(watermarkFrame: Frame): Vector2?
+	if Hud._watermarkWidth == nil then
+		return nil
+	end
+	return Vector2.new(Hud._watermarkWidth, watermarkFrame.AbsoluteSize.Y)
+end
+
 local function clampKeybindToViewport(panelWidth: number)
 	local keybindFrame = Registry.keybindFrame
 	if keybindFrame == nil then
 		return
 	end
-	local viewport = Common.getViewportSize(Registry.screenGui)
-	if viewport == nil then
-		return
-	end
 	local renderedSize = Vector2.new(panelWidth, keybindFrame.AbsoluteSize.Y)
-	keybindFrame.Position = Common.clampFramePosition(keybindFrame, keybindFrame.Position, renderedSize, viewport, 8)
+	keybindFrame.Position = clampHudFrame(keybindFrame, keybindFrame.Position, renderedSize)
 end
 
 local function normalizeKeybindWidth(rawWidth: number): number?
@@ -283,7 +300,7 @@ local function refreshAllRowStyles()
 	end
 end
 
-syncKeybindColumnWidths = function(forceRefresh: boolean?)
+syncKeybindColumnWidths = function(forceRefresh: boolean?, skipClamp: boolean?)
 	syncCachedFonts()
 
 	local showMode = Hud._keybindShowMode
@@ -350,7 +367,7 @@ syncKeybindColumnWidths = function(forceRefresh: boolean?)
 		Hud._keybindPanelWidth = panelWidth
 		if Registry.keybindFrame then
 			Registry.keybindFrame.Size = UDim2.fromOffset(panelWidth, 0)
-			if widthChanged then
+			if widthChanged and not skipClamp then
 				clampKeybindToViewport(panelWidth)
 			end
 		end
@@ -446,6 +463,7 @@ function Hud.reset()
 	Hud._watermarkRawText = "devoid"
 	Hud._watermarkWidth = nil
 	Hud._watermarkTextAlignment = Enum.TextXAlignment.Left
+	Hud._watermarkOnPositionChanged = nil
 	Hud._keybindHeader = nil
 	Hud._keybindHeaderRule = nil
 	Hud._keybindHeaderTitle = nil
@@ -468,6 +486,7 @@ function Hud.reset()
 	Hud._keybindKeycapFontRole = nil
 	Hud._keybindModeFontRole = nil
 	Hud._keybindHeaderAlignment = Enum.TextXAlignment.Left
+	Hud._keybindOnPositionChanged = nil
 	Hud._listedCount = 0
 	Hud._activeCount = 0
 	Hud._nextKeybindOrder = 0
@@ -554,6 +573,10 @@ function Hud.init(hudLayer: Frame)
 	Common.bindHoverHighlight(watermarkOuter, watermarkOuterStroke, "AccentPrimary")
 	Common.makeDraggable(watermarkOuter, watermarkOuter, function()
 		return Hud._watermarkDraggable
+	end, nil, nil, function(position: UDim2)
+		if Hud._watermarkOnPositionChanged ~= nil then
+			Hud._watermarkOnPositionChanged(position)
+		end
 	end)
 
 	-- KeybindList: borderless inner frame with explicit 3-sided BorderStrong edges starting at Y = 2
@@ -675,6 +698,10 @@ function Hud.init(hudLayer: Frame)
 	Common.bindHoverHighlight(keybindHeader, keybindOuterStroke, "AccentPrimary")
 	Common.makeDraggable(keybindHeader, keybindOuter, function()
 		return Hud._keybindDraggable
+	end, nil, nil, function(position: UDim2)
+		if Hud._keybindOnPositionChanged ~= nil then
+			Hud._keybindOnPositionChanged(position)
+		end
 	end)
 
 	Registry.watermarkFrame = watermarkOuter
@@ -721,8 +748,8 @@ function Hud.configureWatermark(config: Types.WatermarkConfig)
 	if config.Draggable ~= nil then
 		Hud._watermarkDraggable = config.Draggable == true
 	end
-	if config.Position ~= nil and Registry.watermarkFrame then
-		Registry.watermarkFrame.Position = config.Position
+	if config.OnPositionChanged ~= nil then
+		Hud._watermarkOnPositionChanged = config.OnPositionChanged
 	end
 	if type(config.Width) == "number" and config.Width == config.Width then
 		local nextWidth: number? = if config.Width > 0 then math.max(80, math.round(config.Width)) else nil
@@ -791,6 +818,11 @@ function Hud.configureWatermark(config: Types.WatermarkConfig)
 	else
 		syncWatermarkPadding()
 	end
+	-- Apply Position after style/width updates so clamping uses the final fixed width instead of stale dimensions.
+	if config.Position ~= nil and Registry.watermarkFrame then
+		local watermarkFrame = Registry.watermarkFrame
+		watermarkFrame.Position = clampHudFrame(watermarkFrame, config.Position, getWatermarkRenderedSize(watermarkFrame))
+	end
 end
 
 function Hud.setWatermarkVisibility(visible: boolean)
@@ -847,8 +879,8 @@ function Hud.configureKeybindList(config: Types.KeybindListConfig)
 	if config.Draggable ~= nil then
 		Hud._keybindDraggable = config.Draggable == true
 	end
-	if config.Position ~= nil and Registry.keybindFrame then
-		Registry.keybindFrame.Position = config.Position
+	if config.OnPositionChanged ~= nil then
+		Hud._keybindOnPositionChanged = config.OnPositionChanged
 	end
 	if type(config.Width) == "number" and config.Width == config.Width then
 		local nextBaseWidth = normalizeKeybindWidth(config.Width) or KEYBIND_LAYOUT.DefaultWidth
@@ -944,7 +976,13 @@ function Hud.configureKeybindList(config: Types.KeybindListConfig)
 		refreshKeybindHeaderTitle()
 	end
 	if rowsChanged then
-		syncKeybindColumnWidths(true)
+		syncKeybindColumnWidths(true, config.Position ~= nil)
+	end
+	-- Apply Position after width sync so clamping uses the updated panel width.
+	if config.Position ~= nil and Registry.keybindFrame then
+		local keybindFrame = Registry.keybindFrame
+		local renderedSize = Vector2.new(Hud._keybindPanelWidth, keybindFrame.AbsoluteSize.Y)
+		keybindFrame.Position = clampHudFrame(keybindFrame, config.Position, renderedSize)
 	end
 	if config.AutoHide ~= nil then
 		Hud.setKeybindAutoHide(config.AutoHide)
@@ -1103,18 +1141,9 @@ function Hud.registerKeybind(keyPicker: any)
 end
 
 function Hud.clampToViewport()
-	local viewport = Common.getViewportSize(Registry.screenGui)
-	if viewport == nil then
-		return
-	end
 	if Registry.watermarkFrame ~= nil then
-		Registry.watermarkFrame.Position = Common.clampFramePosition(
-			Registry.watermarkFrame,
-			Registry.watermarkFrame.Position,
-			nil,
-			viewport,
-			8
-		)
+		local watermarkFrame = Registry.watermarkFrame
+		watermarkFrame.Position = clampHudFrame(watermarkFrame, watermarkFrame.Position, getWatermarkRenderedSize(watermarkFrame))
 	end
 	if Registry.keybindFrame ~= nil then
 		clampKeybindToViewport(Hud._keybindPanelWidth)
