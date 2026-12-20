@@ -312,6 +312,12 @@ export type ConfigEntry = {
 export type ConfigPayload = {
 	version: number,
 	objects: { ConfigEntry },
+	custom: { [string]: any }?,
+}
+
+export type CustomDataHandler = {
+	get: () -> any,
+	set: (value: any) -> (),
 }
 
 export type SaveManagerSettings = {

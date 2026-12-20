@@ -72,11 +72,21 @@ local function sanitizeAutoloadFileName(rawName: string?): string
 	return cleaned
 end
 
+local function getSortedCustomKeys(customData: { [string]: Types.CustomDataHandler }): { string }
+	local keys: { string } = {}
+	for key in customData do
+		table.insert(keys, key)
+	end
+	table.sort(keys)
+	return keys
+end
+
 local SaveManager = {
 	Folder = DEFAULT_FOLDER,
 	SubFolder = DEFAULT_SUBFOLDER,
 	AutoloadFile = DEFAULT_AUTOLOAD_FILE,
 	IgnoreIndexes = {} :: { [string]: boolean },
+	CustomData = {} :: { [string]: Types.CustomDataHandler },
 	Library = nil :: any,
 }
 
@@ -115,6 +125,20 @@ end
 
 function SaveManager:IgnoreThemeSettings()
 	self:SetIgnoreIndexes(THEME_SETTING_INDEXES)
+end
+
+function SaveManager:RegisterCustomData(key: string, getter: () -> any, setter: (value: any) -> ())
+	assert(type(key) == "string" and key ~= "", "SaveManager:RegisterCustomData requires a non-empty string key")
+	assert(type(getter) == "function", "SaveManager:RegisterCustomData requires a getter function")
+	assert(type(setter) == "function", "SaveManager:RegisterCustomData requires a setter function")
+	self.CustomData[key] = {
+		get = getter,
+		set = setter,
+	}
+end
+
+function SaveManager:UnregisterCustomData(key: string)
+	self.CustomData[key] = nil
 end
 
 function SaveManager:Configure(settings: Types.SaveManagerSettings)
@@ -177,8 +201,30 @@ function SaveManager:Save(configName: string): (boolean, string?)
 		return false, "Invalid configuration name"
 	end
 
+	local customPayload: { [string]: any }? = nil
+	if next(self.CustomData) ~= nil then
+		for _, key in getSortedCustomKeys(self.CustomData) do
+			-- Re-read per iteration in case an earlier getter mutates CustomData.
+			local handler = self.CustomData[key]
+			if handler ~= nil then
+				local value = handler.get()
+				if value ~= nil then
+					if customPayload == nil then
+						customPayload = {}
+					end
+					customPayload[key] = value
+				end
+			end
+		end
+	end
+
 	self:BuildFolderTree()
-	local payload = Serializer.encodeConfigPayload(self.Library.Toggles, self.Library.Options, self.IgnoreIndexes)
+	local payload = Serializer.encodeConfigPayload(
+		self.Library.Toggles,
+		self.Library.Options,
+		self.IgnoreIndexes,
+		customPayload
+	)
 	local encodeOk, encoded = pcall(Services.HttpService.JSONEncode, Services.HttpService, payload)
 	if not encodeOk then
 		return false, "Failed to encode configuration JSON"
@@ -226,6 +272,19 @@ function SaveManager:Load(configName: string): (boolean, string?)
 	)
 	if not applyOk then
 		return false, applyErr
+	end
+
+	if type(decoded.custom) == "table" and next(self.CustomData) ~= nil then
+		for _, key in getSortedCustomKeys(self.CustomData) do
+			local value = decoded.custom[key]
+			if value ~= nil then
+				-- Re-read per iteration in case an earlier setter mutates CustomData.
+				local handler = self.CustomData[key]
+				if handler ~= nil then
+					handler.set(value)
+				end
+			end
+		end
 	end
 
 	if self.Library.ActiveWindow then
