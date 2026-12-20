@@ -6,6 +6,7 @@ local Theme = require("../Core/Theme")
 
 local Common = {}
 
+Common.OUTER_BORDER_THICKNESS = 1
 Common.HEADER_RULE_THICKNESS = 2
 
 local CONTROL_DEPTH_COLOR_SEQUENCE = ColorSequence.new({
@@ -143,14 +144,15 @@ function Common.addInnerBorders(parent: Frame, topOffset: number, edgeInset: num
 end
 
 function Common.addContainerBorders(parent: Frame, zIndex: number, includeTopOuter: boolean?)
-	addBorderEdge(parent, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), nil, "BorderOuter", zIndex)
-	addBorderEdge(parent, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, 1, 1, 0), Vector2.new(1, 0), "BorderOuter", zIndex)
-	addBorderEdge(parent, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, 1), Vector2.new(0, 1), "BorderOuter", zIndex)
+	local borderThickness = Common.OUTER_BORDER_THICKNESS
+	addBorderEdge(parent, "OuterBorderLeft", UDim2.fromOffset(0, 0), UDim2.new(0, borderThickness, 1, 0), nil, "BorderOuter", zIndex)
+	addBorderEdge(parent, "OuterBorderRight", UDim2.fromScale(1, 0), UDim2.new(0, borderThickness, 1, 0), Vector2.new(1, 0), "BorderOuter", zIndex)
+	addBorderEdge(parent, "OuterBorderBottom", UDim2.fromScale(0, 1), UDim2.new(1, 0, 0, borderThickness), Vector2.new(0, 1), "BorderOuter", zIndex)
 	if includeTopOuter then
-		addBorderEdge(parent, "OuterBorderTop", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), nil, "BorderOuter", zIndex)
+		addBorderEdge(parent, "OuterBorderTop", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, borderThickness), nil, "BorderOuter", zIndex)
 	end
-	local innerTopOffset = if includeTopOuter then 1 + Common.HEADER_RULE_THICKNESS else 1
-	Common.addInnerBorders(parent, innerTopOffset, 1, zIndex)
+	local innerTopOffset = if includeTopOuter then borderThickness + Common.HEADER_RULE_THICKNESS else borderThickness
+	Common.addInnerBorders(parent, innerTopOffset, borderThickness, zIndex)
 end
 
 function Common.addAccentRule(
@@ -415,10 +417,11 @@ function Common.computeLineHeight(textSize: number, padding: number, minHeight: 
 	return math.max(minHeight, textSize + padding)
 end
 
--- Single source of truth for Groupbox and Tabbox top clearance so paired columns align on the same Y baseline.
-function Common.computeGroupHeaderMetrics(headerTextSize: number): (number, number)
+-- Single source of truth for Groupbox and Tabbox top clearance so their 2px accent bars align on the same Y baseline.
+function Common.computeGroupHeaderMetrics(headerTextSize: number, hasTopOuterBorder: boolean?): (number, number)
 	local headerHeight = Common.computeLineHeight(headerTextSize, 4, 18)
-	local topPadding = math.max(8, math.floor(headerHeight / 2) - 1)
+	local accentBaselineY = math.max(8, math.floor(headerHeight / 2) - 1)
+	local topPadding = if hasTopOuterBorder then accentBaselineY - Common.OUTER_BORDER_THICKNESS else accentBaselineY
 	return headerHeight, topPadding
 end
 

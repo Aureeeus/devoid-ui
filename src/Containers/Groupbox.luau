@@ -11,12 +11,13 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 	local displayTitle = Common.formatText(title)
 	local searchTitle = string.lower(title)
 
+	local includeTopOuter = false
 	local boxOuter, boxPadding, boxInner = Common.createBoxContainer(
 		parentColumn,
 		"Groupbox_" .. displayTitle,
 		layoutOrder,
 		false,
-		false,
+		includeTopOuter,
 		Registry.zLayers.Base + 2
 	)
 
@@ -43,7 +44,7 @@ function Groupbox.new(library: any, tab: any, parentColumn: GuiObject, title: st
 
 	local lastHeaderHeight = -1
 	local function syncGroupboxHeaderSpacing()
-		local headerHeight, topPadding = Common.computeGroupHeaderMetrics(headerTitle.TextSize)
+		local headerHeight, topPadding = Common.computeGroupHeaderMetrics(headerTitle.TextSize, includeTopOuter)
 		if headerHeight == lastHeaderHeight then
 			return
 		end

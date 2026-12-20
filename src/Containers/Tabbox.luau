@@ -9,28 +9,31 @@ local Tabbox = {}
 
 function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: string?, layoutOrder: number)
 	-- Render borders above TabStrip buttons so opaque tab headers never overwrite the 2px frame outline.
+	local includeTopOuter = true
 	local boxOuter, boxPadding, boxInner = Common.createBoxContainer(
 		parentColumn,
 		"Tabbox_" .. tostring(title or layoutOrder),
 		layoutOrder,
 		true,
-		true,
+		includeTopOuter,
 		Registry.zLayers.Base + 5
 	)
 
-	local headerTopOffset = 1 + Common.HEADER_RULE_THICKNESS
+	local borderInset = Common.OUTER_BORDER_THICKNESS
+	local sideFrameThickness = borderInset * 2
+	local headerTopOffset = borderInset + Common.HEADER_RULE_THICKNESS
 	Common.addAccentRule(
 		boxInner,
 		"HighlightBar",
-		UDim2.fromOffset(1, 1),
-		UDim2.new(1, -2, 0, Common.HEADER_RULE_THICKNESS),
+		UDim2.fromOffset(borderInset, borderInset),
+		UDim2.new(1, -sideFrameThickness, 0, Common.HEADER_RULE_THICKNESS),
 		Registry.zLayers.Base + 4
 	)
 
 	local tabStrip = Theme.create("Frame", {
 		Name = "TabStrip",
-		Position = UDim2.fromOffset(2, headerTopOffset),
-		Size = UDim2.new(1, -4, 0, 0),
+		Position = UDim2.fromOffset(sideFrameThickness, headerTopOffset),
+		Size = UDim2.new(1, -(sideFrameThickness * 2), 0, 0),
 		BackgroundTransparency = 1,
 		ZIndex = Registry.zLayers.Base + 2,
 		Parent = boxInner,
@@ -48,7 +51,7 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 
 	local function syncTabboxLayout()
 		local headerTextSize = Theme.getScaledTextSize(Theme.DefaultRoleSizes.Header, "Header")
-		local _, nextTopPadding = Common.computeGroupHeaderMetrics(headerTextSize)
+		local _, nextTopPadding = Common.computeGroupHeaderMetrics(headerTextSize, includeTopOuter)
 		if nextTopPadding ~= lastTopPadding then
 			lastTopPadding = nextTopPadding
 			boxPadding.PaddingTop = UDim.new(0, nextTopPadding)
@@ -59,7 +62,7 @@ function Tabbox.new(library: any, tab: any, parentColumn: GuiObject, title: stri
 			return
 		end
 		lastStripHeight = stripHeight
-		tabStrip.Size = UDim2.new(1, -4, 0, stripHeight)
+		tabStrip.Size = UDim2.new(1, -(sideFrameThickness * 2), 0, stripHeight)
 		for _, subtab in subtabOrder do
 			subtab.Body.Position = UDim2.fromOffset(0, stripHeight + headerTopOffset)
 		end
