@@ -589,7 +589,6 @@ end
 
 function Theme.refreshTextSizes(dirtyRoles: { [string]: boolean }?)
 	local deadInstances: { Instance } = {}
-	local updatedAny = false
 	if dirtyRoles ~= nil then
 		for roleName in dirtyRoles do
 			local bucket = Registry.textSizeRoleIndex[roleName]
@@ -605,7 +604,6 @@ function Theme.refreshTextSizes(dirtyRoles: { [string]: boolean }?)
 				if binding ~= nil and binding.override == nil then
 					local target = instance :: any
 					target.TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, nil)
-					updatedAny = true
 				end
 			end
 		end
@@ -617,13 +615,10 @@ function Theme.refreshTextSizes(dirtyRoles: { [string]: boolean }?)
 			end
 			local target = instance :: any
 			target.TextSize = Theme.getScaledTextSize(binding.baseSize, binding.role, binding.override)
-			updatedAny = true
 		end
 	end
 	Theme.unbindInstances(deadInstances)
-	if updatedAny then
-		notifyTextLayoutCallbacks()
-	end
+	notifyTextLayoutCallbacks()
 end
 
 function Theme.setTextScale(scale: number): boolean
