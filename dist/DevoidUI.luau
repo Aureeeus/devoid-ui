@@ -2655,12 +2655,21 @@ __modules["Components/Common"] = function()
 		)
 	end
 
+	-- Compare scalar components directly so plain mock UDim2 tables match real Roblox userdata semantics.
+	local function positionsEqual(left: UDim2, right: UDim2): boolean
+		return left.X.Scale == right.X.Scale
+			and left.X.Offset == right.X.Offset
+			and left.Y.Scale == right.Y.Scale
+			and left.Y.Offset == right.Y.Offset
+	end
+
 	function Common.makeDraggable(
 		dragHandle: GuiObject,
 		targetFrame: GuiObject,
 		canDrag: (() -> boolean)?,
 		getRenderedSize: (() -> Vector2)?,
-		onDragged: (() -> ())?
+		onDragged: (() -> ())?,
+		onDragEnd: ((position: UDim2) -> ())?
 	)
 		dragHandle.InputBegan:Connect(function(input)
 			if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
@@ -2672,6 +2681,20 @@ __modules["Components/Common"] = function()
 			local dragStartX = input.Position.X
 			local dragStartY = input.Position.Y
 			local startPosition = targetFrame.Position
+			local handleDragEnd: (() -> ())? = nil
+			if onDragEnd ~= nil then
+				local dragEnded = false
+				handleDragEnd = function()
+					if dragEnded or Registry.isUnloaded then
+						return
+					end
+					dragEnded = true
+					local endPosition = targetFrame.Position
+					if not positionsEqual(endPosition, startPosition) then
+						onDragEnd(endPosition)
+					end
+				end
+			end
 			Registry.beginDrag(targetFrame, function(pointerX: number, pointerY: number)
 				local candidate = UDim2.new(
 					startPosition.X.Scale,
@@ -2689,7 +2712,7 @@ __modules["Components/Common"] = function()
 				if onDragged then
 					onDragged()
 				end
-			end)
+			end, handleDragEnd)
 		end)
 	end
 
@@ -3406,7 +3429,8 @@ __modules["Core/Serializer"] = function()
 	function Serializer.encodeConfigPayload(
 		toggles: { [string]: any },
 		options: { [string]: any },
-		ignoreIndexes: { [string]: boolean }?
+		ignoreIndexes: { [string]: boolean }?,
+		customData: { [string]: any }?
 	): Types.ConfigPayload
 		local ignored = ignoreIndexes or {}
 		local entries: { Types.ConfigEntry } = {}
@@ -3470,10 +3494,15 @@ __modules["Core/Serializer"] = function()
 			return left.idx < right.idx
 		end)
 
-		return {
+		local payload: Types.ConfigPayload = {
 			version = Serializer.SCHEMA_VERSION,
 			objects = entries,
 		}
+		-- Omit custom when empty so legacy configs and clean payloads stay byte-compatible.
+		if customData ~= nil and next(customData) ~= nil then
+			payload.custom = customData
+		end
+		return payload
 	end
 
 	function Serializer.applyConfigPayload(
@@ -4054,6 +4083,8 @@ __modules["Containers/Hud"] = function()
 	local Icons = __require("Core/Icons")
 	local Common = __require("Components/Common")
 
+	local HUD_VIEWPORT_MARGIN = 8
+
 	local KEYBIND_LAYOUT = {
 		DefaultWidth = 210,
 		MinWidth = 150,
@@ -4075,6 +4106,7 @@ __modules["Containers/Hud"] = function()
 		_watermarkRawText = "devoid",
 		_watermarkWidth = nil :: number?,
 		_watermarkTextAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
+		_watermarkOnPositionChanged = nil :: ((position: UDim2) -> ())?,
 		_keybindHeader = nil :: Frame?,
 		_keybindHeaderRule = nil :: Frame?,
 		_keybindHeaderTitle = nil :: TextLabel?,
@@ -4097,6 +4129,7 @@ __modules["Containers/Hud"] = function()
 		_keybindKeycapFontRole = nil :: Types.FontRole?,
 		_keybindModeFontRole = nil :: Types.FontRole?,
 		_keybindHeaderAlignment = Enum.TextXAlignment.Left :: Enum.TextXAlignment,
+		_keybindOnPositionChanged = nil :: ((position: UDim2) -> ())?,
 		_listedCount = 0,
 		_activeCount = 0,
 		_nextKeybindOrder = 0,
@@ -4201,7 +4234,7 @@ __modules["Containers/Hud"] = function()
 		Hud._keybindHeaderTitle.Text = formatKeybindTitle(Hud._keybindRawTitle)
 	end
 
-	local syncKeybindColumnWidths: (forceRefresh: boolean?) -> ()
+	local syncKeybindColumnWidths: (forceRefresh: boolean?, skipClamp: boolean?) -> ()
 
 	local function computeRightMetaWidth(showMode: boolean, keycapWidth: number, modeWidth: number): number
 		local activeModeWidth = if showMode then modeWidth else 0
@@ -4235,17 +4268,30 @@ __modules["Containers/Hud"] = function()
 		table.clear(Hud._pendingWidthKeys)
 	end
 
+	local function clampHudFrame(frame: Frame, position: UDim2, renderedSize: Vector2?): UDim2
+		return Common.clampFramePosition(
+			frame,
+			position,
+			renderedSize,
+			Common.getViewportSize(Registry.screenGui or frame),
+			HUD_VIEWPORT_MARGIN
+		)
+	end
+
+	local function getWatermarkRenderedSize(watermarkFrame: Frame): Vector2?
+		if Hud._watermarkWidth == nil then
+			return nil
+		end
+		return Vector2.new(Hud._watermarkWidth, watermarkFrame.AbsoluteSize.Y)
+	end
+
 	local function clampKeybindToViewport(panelWidth: number)
 		local keybindFrame = Registry.keybindFrame
 		if keybindFrame == nil then
 			return
 		end
-		local viewport = Common.getViewportSize(Registry.screenGui)
-		if viewport == nil then
-			return
-		end
 		local renderedSize = Vector2.new(panelWidth, keybindFrame.AbsoluteSize.Y)
-		keybindFrame.Position = Common.clampFramePosition(keybindFrame, keybindFrame.Position, renderedSize, viewport, 8)
+		keybindFrame.Position = clampHudFrame(keybindFrame, keybindFrame.Position, renderedSize)
 	end
 
 	local function normalizeKeybindWidth(rawWidth: number): number?
@@ -4329,7 +4375,7 @@ __modules["Containers/Hud"] = function()
 		end
 	end
 
-	syncKeybindColumnWidths = function(forceRefresh: boolean?)
+	syncKeybindColumnWidths = function(forceRefresh: boolean?, skipClamp: boolean?)
 		syncCachedFonts()
 
 		local showMode = Hud._keybindShowMode
@@ -4396,7 +4442,7 @@ __modules["Containers/Hud"] = function()
 			Hud._keybindPanelWidth = panelWidth
 			if Registry.keybindFrame then
 				Registry.keybindFrame.Size = UDim2.fromOffset(panelWidth, 0)
-				if widthChanged then
+				if widthChanged and not skipClamp then
 					clampKeybindToViewport(panelWidth)
 				end
 			end
@@ -4492,6 +4538,7 @@ __modules["Containers/Hud"] = function()
 		Hud._watermarkRawText = "devoid"
 		Hud._watermarkWidth = nil
 		Hud._watermarkTextAlignment = Enum.TextXAlignment.Left
+		Hud._watermarkOnPositionChanged = nil
 		Hud._keybindHeader = nil
 		Hud._keybindHeaderRule = nil
 		Hud._keybindHeaderTitle = nil
@@ -4514,6 +4561,7 @@ __modules["Containers/Hud"] = function()
 		Hud._keybindKeycapFontRole = nil
 		Hud._keybindModeFontRole = nil
 		Hud._keybindHeaderAlignment = Enum.TextXAlignment.Left
+		Hud._keybindOnPositionChanged = nil
 		Hud._listedCount = 0
 		Hud._activeCount = 0
 		Hud._nextKeybindOrder = 0
@@ -4600,6 +4648,10 @@ __modules["Containers/Hud"] = function()
 		Common.bindHoverHighlight(watermarkOuter, watermarkOuterStroke, "AccentPrimary")
 		Common.makeDraggable(watermarkOuter, watermarkOuter, function()
 			return Hud._watermarkDraggable
+		end, nil, nil, function(position: UDim2)
+			if Hud._watermarkOnPositionChanged ~= nil then
+				Hud._watermarkOnPositionChanged(position)
+			end
 		end)
 
 		-- KeybindList: borderless inner frame with explicit 3-sided BorderStrong edges starting at Y = 2
@@ -4721,6 +4773,10 @@ __modules["Containers/Hud"] = function()
 		Common.bindHoverHighlight(keybindHeader, keybindOuterStroke, "AccentPrimary")
 		Common.makeDraggable(keybindHeader, keybindOuter, function()
 			return Hud._keybindDraggable
+		end, nil, nil, function(position: UDim2)
+			if Hud._keybindOnPositionChanged ~= nil then
+				Hud._keybindOnPositionChanged(position)
+			end
 		end)
 
 		Registry.watermarkFrame = watermarkOuter
@@ -4767,8 +4823,8 @@ __modules["Containers/Hud"] = function()
 		if config.Draggable ~= nil then
 			Hud._watermarkDraggable = config.Draggable == true
 		end
-		if config.Position ~= nil and Registry.watermarkFrame then
-			Registry.watermarkFrame.Position = config.Position
+		if config.OnPositionChanged ~= nil then
+			Hud._watermarkOnPositionChanged = config.OnPositionChanged
 		end
 		if type(config.Width) == "number" and config.Width == config.Width then
 			local nextWidth: number? = if config.Width > 0 then math.max(80, math.round(config.Width)) else nil
@@ -4837,6 +4893,11 @@ __modules["Containers/Hud"] = function()
 		else
 			syncWatermarkPadding()
 		end
+		-- Apply Position after style/width updates so clamping uses the final fixed width instead of stale dimensions.
+		if config.Position ~= nil and Registry.watermarkFrame then
+			local watermarkFrame = Registry.watermarkFrame
+			watermarkFrame.Position = clampHudFrame(watermarkFrame, config.Position, getWatermarkRenderedSize(watermarkFrame))
+		end
 	end
 
 	function Hud.setWatermarkVisibility(visible: boolean)
@@ -4893,8 +4954,8 @@ __modules["Containers/Hud"] = function()
 		if config.Draggable ~= nil then
 			Hud._keybindDraggable = config.Draggable == true
 		end
-		if config.Position ~= nil and Registry.keybindFrame then
-			Registry.keybindFrame.Position = config.Position
+		if config.OnPositionChanged ~= nil then
+			Hud._keybindOnPositionChanged = config.OnPositionChanged
 		end
 		if type(config.Width) == "number" and config.Width == config.Width then
 			local nextBaseWidth = normalizeKeybindWidth(config.Width) or KEYBIND_LAYOUT.DefaultWidth
@@ -4990,7 +5051,13 @@ __modules["Containers/Hud"] = function()
 			refreshKeybindHeaderTitle()
 		end
 		if rowsChanged then
-			syncKeybindColumnWidths(true)
+			syncKeybindColumnWidths(true, config.Position ~= nil)
+		end
+		-- Apply Position after width sync so clamping uses the updated panel width.
+		if config.Position ~= nil and Registry.keybindFrame then
+			local keybindFrame = Registry.keybindFrame
+			local renderedSize = Vector2.new(Hud._keybindPanelWidth, keybindFrame.AbsoluteSize.Y)
+			keybindFrame.Position = clampHudFrame(keybindFrame, config.Position, renderedSize)
 		end
 		if config.AutoHide ~= nil then
 			Hud.setKeybindAutoHide(config.AutoHide)
@@ -5149,18 +5216,9 @@ __modules["Containers/Hud"] = function()
 	end
 
 	function Hud.clampToViewport()
-		local viewport = Common.getViewportSize(Registry.screenGui)
-		if viewport == nil then
-			return
-		end
 		if Registry.watermarkFrame ~= nil then
-			Registry.watermarkFrame.Position = Common.clampFramePosition(
-				Registry.watermarkFrame,
-				Registry.watermarkFrame.Position,
-				nil,
-				viewport,
-				8
-			)
+			local watermarkFrame = Registry.watermarkFrame
+			watermarkFrame.Position = clampHudFrame(watermarkFrame, watermarkFrame.Position, getWatermarkRenderedSize(watermarkFrame))
 		end
 		if Registry.keybindFrame ~= nil then
 			clampKeybindToViewport(Hud._keybindPanelWidth)
@@ -12580,11 +12638,21 @@ __modules["Addons/SaveManager"] = function()
 		return cleaned
 	end
 
+	local function getSortedCustomKeys(customData: { [string]: Types.CustomDataHandler }): { string }
+		local keys: { string } = {}
+		for key in customData do
+			table.insert(keys, key)
+		end
+		table.sort(keys)
+		return keys
+	end
+
 	local SaveManager = {
 		Folder = DEFAULT_FOLDER,
 		SubFolder = DEFAULT_SUBFOLDER,
 		AutoloadFile = DEFAULT_AUTOLOAD_FILE,
 		IgnoreIndexes = {} :: { [string]: boolean },
+		CustomData = {} :: { [string]: Types.CustomDataHandler },
 		Library = nil :: any,
 	}
 
@@ -12623,6 +12691,20 @@ __modules["Addons/SaveManager"] = function()
 
 	function SaveManager:IgnoreThemeSettings()
 		self:SetIgnoreIndexes(THEME_SETTING_INDEXES)
+	end
+
+	function SaveManager:RegisterCustomData(key: string, getter: () -> any, setter: (value: any) -> ())
+		assert(type(key) == "string" and key ~= "", "SaveManager:RegisterCustomData requires a non-empty string key")
+		assert(type(getter) == "function", "SaveManager:RegisterCustomData requires a getter function")
+		assert(type(setter) == "function", "SaveManager:RegisterCustomData requires a setter function")
+		self.CustomData[key] = {
+			get = getter,
+			set = setter,
+		}
+	end
+
+	function SaveManager:UnregisterCustomData(key: string)
+		self.CustomData[key] = nil
 	end
 
 	function SaveManager:Configure(settings: Types.SaveManagerSettings)
@@ -12685,8 +12767,30 @@ __modules["Addons/SaveManager"] = function()
 			return false, "Invalid configuration name"
 		end
 
+		local customPayload: { [string]: any }? = nil
+		if next(self.CustomData) ~= nil then
+			for _, key in getSortedCustomKeys(self.CustomData) do
+				-- Re-read per iteration in case an earlier getter mutates CustomData.
+				local handler = self.CustomData[key]
+				if handler ~= nil then
+					local value = handler.get()
+					if value ~= nil then
+						if customPayload == nil then
+							customPayload = {}
+						end
+						customPayload[key] = value
+					end
+				end
+			end
+		end
+
 		self:BuildFolderTree()
-		local payload = Serializer.encodeConfigPayload(self.Library.Toggles, self.Library.Options, self.IgnoreIndexes)
+		local payload = Serializer.encodeConfigPayload(
+			self.Library.Toggles,
+			self.Library.Options,
+			self.IgnoreIndexes,
+			customPayload
+		)
 		local encodeOk, encoded = pcall(Services.HttpService.JSONEncode, Services.HttpService, payload)
 		if not encodeOk then
 			return false, "Failed to encode configuration JSON"
@@ -12734,6 +12838,19 @@ __modules["Addons/SaveManager"] = function()
 		)
 		if not applyOk then
 			return false, applyErr
+		end
+
+		if type(decoded.custom) == "table" and next(self.CustomData) ~= nil then
+			for _, key in getSortedCustomKeys(self.CustomData) do
+				local value = decoded.custom[key]
+				if value ~= nil then
+					-- Re-read per iteration in case an earlier setter mutates CustomData.
+					local handler = self.CustomData[key]
+					if handler ~= nil then
+						handler.set(value)
+					end
+				end
+			end
 		end
 
 		if self.Library.ActiveWindow then
@@ -13536,6 +13653,7 @@ __modules["Init"] = function()
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Icons = __require("Core/Icons")
+	local Common = __require("Components/Common")
 	local Window = __require("Containers/Window")
 	local Hud = __require("Containers/Hud")
 	local Loader = __require("Containers/Loader")
@@ -13783,6 +13901,21 @@ __modules["Init"] = function()
 	function Library:SetKeybindListConfig(config: Types.KeybindListConfig)
 		ensureScreenGui()
 		Hud.configureKeybindList(config)
+	end
+
+	function Library:ClampFramePosition(
+		targetFrame: GuiObject,
+		position: UDim2,
+		margin: number?,
+		renderedSize: Vector2?
+	): UDim2
+		return Common.clampFramePosition(
+			targetFrame,
+			position,
+			renderedSize,
+			Common.getViewportSize(Registry.screenGui or targetFrame),
+			margin
+		)
 	end
 
 	function Library:AddToolTip(infoStr: string, hoverInstance: GuiObject)

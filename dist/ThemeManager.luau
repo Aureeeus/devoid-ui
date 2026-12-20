@@ -419,7 +419,8 @@ __modules["Core/Serializer"] = function()
 	function Serializer.encodeConfigPayload(
 		toggles: { [string]: any },
 		options: { [string]: any },
-		ignoreIndexes: { [string]: boolean }?
+		ignoreIndexes: { [string]: boolean }?,
+		customData: { [string]: any }?
 	): Types.ConfigPayload
 		local ignored = ignoreIndexes or {}
 		local entries: { Types.ConfigEntry } = {}
@@ -483,10 +484,15 @@ __modules["Core/Serializer"] = function()
 			return left.idx < right.idx
 		end)
 
-		return {
+		local payload: Types.ConfigPayload = {
 			version = Serializer.SCHEMA_VERSION,
 			objects = entries,
 		}
+		-- Omit custom when empty so legacy configs and clean payloads stay byte-compatible.
+		if customData ~= nil and next(customData) ~= nil then
+			payload.custom = customData
+		end
+		return payload
 	end
 
 	function Serializer.applyConfigPayload(
