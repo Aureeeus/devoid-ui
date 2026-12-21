@@ -8046,20 +8046,58 @@ __modules["Components/Widgets/Dropdown"] = function()
 
 			local optionTextSize = Theme.getScaledTextSize(12, if activeFontRole then nil else "Label", activeTextSize)
 			local optionHeight = Common.computeLineHeight(optionTextSize, 8, 20)
-			local scroll = Theme.create("ScrollingFrame", {
+			local function computeScrollHeight(): number
+				return math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
+			end
+
+			-- Host owns list height so the overflow cue can pin to the viewport edge instead of scrolling with the canvas.
+			local scrollHost = Theme.create("Frame", {
 				LayoutOrder = 1,
-				Size = UDim2.new(1, 0, 0, math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))),
-				CanvasSize = UDim2.new(0, 0, 0, 0),
-				AutomaticCanvasSize = Enum.AutomaticSize.Y,
-				ScrollBarThickness = 2,
+				Size = UDim2.new(1, 0, 0, computeScrollHeight()),
 				BackgroundTransparency = 1,
 				BorderSizePixel = 0,
 				ZIndex = Registry.zLayers.Popover + 2,
 				Parent = listInner,
+			}) :: Frame
+			-- TextMuted at 0.35 transparency keeps the thumb at ~3:1 against BgElevated (WCAG 1.4.11).
+			local scroll = Theme.create("ScrollingFrame", {
+				Size = UDim2.fromScale(1, 1),
+				CanvasSize = UDim2.new(0, 0, 0, 0),
+				AutomaticCanvasSize = Enum.AutomaticSize.Y,
+				ScrollingDirection = Enum.ScrollingDirection.Y,
+				ElasticBehavior = Enum.ElasticBehavior.Never,
+				ScrollBarThickness = 4,
+				ScrollBarImageTransparency = 0.35,
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				ZIndex = Registry.zLayers.Popover + 2,
+				Parent = scrollHost,
 			}, {
-				ScrollBarImageColor3 = "BorderStrong",
+				ScrollBarImageColor3 = "TextMuted",
 			}) :: ScrollingFrame
 			Common.addListLayout(scroll, 0)
+
+			local overflowCue = Theme.create("Frame", {
+				Name = "OverflowCue",
+				AnchorPoint = Vector2.new(0, 1),
+				Position = UDim2.fromScale(0, 1),
+				Size = UDim2.new(1, 0, 0, 1),
+				BackgroundTransparency = 0.6,
+				BorderSizePixel = 0,
+				Visible = false,
+				ZIndex = Registry.zLayers.Popover + 4,
+				Parent = scrollHost,
+			}, {
+				BackgroundColor3 = "TextMuted",
+			}) :: Frame
+
+			-- 1px tolerance absorbs fractional canvas sizes so the cue never lingers at the true bottom.
+			local function syncOverflowCue()
+				overflowCue.Visible = scroll.CanvasPosition.Y + scroll.AbsoluteWindowSize.Y < scroll.AbsoluteCanvasSize.Y - 1
+			end
+			scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(syncOverflowCue)
+			scroll:GetPropertyChangedSignal("AbsoluteCanvasSize"):Connect(syncOverflowCue)
+			scroll:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(syncOverflowCue)
 
 			type DropdownOptionRow = {
 				name: string,
@@ -8245,8 +8283,8 @@ __modules["Components/Widgets/Dropdown"] = function()
 			end
 
 			local function syncMenuGeometry()
-				local scrollHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
-				scroll.Size = UDim2.new(1, 0, 0, scrollHeight)
+				local scrollHeight = computeScrollHeight()
+				scrollHost.Size = UDim2.new(1, 0, 0, scrollHeight)
 				local estimatedListHeight = scrollHeight + (if searchBox then (filterHeight + 2) else 2)
 				Overlay.placeBelowAnchor(listOuter, dropdownOuter, if customMenuWidth ~= nil then nil else 0, estimatedListHeight)
 			end
