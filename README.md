@@ -55,6 +55,7 @@ SaveManager:SetLibrary(Library)
 | **Global Registry Mirrors** | `Library.Toggles` and `Library.Options` are mirrored to `getgenv().Toggles` and `getgenv().Options` (and cleared on `Unload()`). |
 | **Clean Teardown (`Library:Unload()`)** | Cancels active tweens, toast timers, and keybind capture; runs `Library:OnUnload` callbacks; disconnects all tracked `RBXScriptConnection`s; destroys `ScreenGui` and `BlurEffect`. |
 | **Built-In Keyboard/Mouse UX** | `RightShift` (configurable `ToggleKey`) toggles window visibility; `Ctrl+K` focuses global fuzzy search; `Escape` closes active popovers or clears a listening `KeyPicker`; right-click a `Slider` for direct numeric entry; right-click a `KeyPicker` for mode selection; right-click a `ColorPicker` for copy/paste hex (also writes to OS clipboard). |
+| **Built-In Touch & Mobile UX** | Auto-detects `"Touch"` vs `"Desktop"` live via `LastInputTypeChanged`; renders floating `MobileToggle` + TopHeader `MinimizeWindowButton`, collapses 2-column tabs into a single column (`Compact` / `Mobile`), switches sliders to tap/drag/long-press numeric entry, opens KeyPicker touch action popovers (with `Pin` to `ActionDock`), adds inline ColorPicker `Copy`/`Paste`, and suppresses `CustomCursor` / `Modal` / hover tooltips on touchscreens. |
 
 ---
 
@@ -203,6 +204,16 @@ Creates and mounts the primary `ScreenGui` (inside `WindowConfig.Parent`, `gethu
 | `TextScale` | `number?` | `1` | Global text multiplier (`0.75`–`1.50`). |
 | `TextSizes` | `TextSizeConfig?` | `nil` | Initial base sizes (`8`–`28`) for `{ Title, Header, Label, Control, Meta, Micro }`. |
 | `FlipAnimation` | `boolean?` | `true` | Enables 3D flip card open/close animation (`false` uses fast scale fade). |
+| `CustomCursor` | `(boolean \| "Auto")?` | `true` | Controls custom cursor + first-person `Modal` unlock (`"Auto"` or Touch mode suppresses it automatically on touchscreens). |
+| `InputMode` | `InputMode?` | `"Auto"` | Pointer/interaction mode (`"Auto" \| "Desktop" \| "Touch"`). |
+| `LongPressDuration` | `number?` | `0.42` | Stationary touch hold duration (`0.18`–`1.5`s) before a Slider opens numeric text entry. |
+| `TouchDragThreshold` | `number?` | `8` | Finger movement deadzone (`2`–`32`px) separating taps from drags. |
+| `ShowMinimizeButton` | `(boolean \| "Auto")?` | `"Auto"` | TopHeader vector minimize button (`"Auto"` shows on Touch, `true`/`false` overrides; `ShowCloseButton` kept as alias). |
+| `MobileToggle` | `(boolean \| MobileToggleMode \| MobileToggleConfig)?` | `"Auto"` | Floating draggable toggle button (`"Auto"` shows on Touch, `"Always"` / `true`, `"Never"` / `false`, or full config table). |
+| `ActionDock` | `(boolean \| ActionDockMode \| ActionDockConfig)?` | `"Auto"` | Floating on-screen quick-action bar for pinned `KeyPicker` binds (`"Auto"` shows on Touch when >=1 keybind is pinned). |
+| `LayoutMode` | `LayoutMode?` | `"Auto"` | Responsive layout breakpoint override (`"Auto" \| "Desktop" \| "Compact" \| "Mobile"`). |
+| `Density` | `DensityMode?` | `"Auto"` | Control row/hit-target density (`"Auto" \| "Compact" \| "Touch"`). |
+| `Responsive` | `ResponsiveConfig?` | `nil` | Fine-tunes `{ LayoutMode, Density, SingleColumnBreakpoint, CompactSidebarWidth, HideSidebarLabelsOnMobile, SafeAreaPadding }`. |
 | `MaxNotifications` | `number?` | `15` | Concurrent toast limit (minimum `1`). |
 | `NotificationPosition` | `NotificationPosition?` | `"TopLeft"` | `"TopLeft" \| "TopRight" \| "BottomLeft" \| "BottomRight"`. |
 
@@ -296,6 +307,33 @@ local ok, err = Loader:Wait()
 | `Library:SetLowercase(enabled: boolean)` | Sets lowercase text formatting for subsequently created controls/titles. |
 | `Library:SetBackdropDim(enabled: boolean)` | Enables/disables backdrop dimming live. |
 | `Library:SetFlipAnimation(enabled: boolean)` | Enables/disables flip animation live. |
+| `Library:SetInputMode(mode: InputMode): boolean` | Sets `"Auto"`, `"Desktop"`, or `"Touch"` input behavior live. |
+| `Library:GetInputMode(): ResolvedInputMode` | Returns active resolved mode (`"Desktop" \| "Touch"`). |
+| `Library:GetInputModePreference(): InputMode` | Returns configured mode preference (`"Auto" \| "Desktop" \| "Touch"`). |
+| `Library:IsTouchInput(): boolean` | Convenience check returning `true` when resolved input mode is `"Touch"`. |
+| `Library:OnInputModeChanged(callback)` | Subscribes to live Desktop <-> Touch transitions; returns an unsubscribe function. |
+| `Library:SetLongPressDuration(seconds: number): boolean` | Sets Touch slider long-press duration (`0.18`–`1.5`s). |
+| `Library:SetTouchDragThreshold(pixels: number): boolean` | Sets Touch tap-vs-drag threshold (`2`–`32`px). |
+| `Library:SetLayoutMode(mode: LayoutMode): boolean` | Sets `"Auto"`, `"Desktop"`, `"Compact"`, or `"Mobile"` breakpoint override. |
+| `Library:GetLayoutMode(): ResolvedLayoutMode` | Returns active resolved layout (`"Desktop" \| "Compact" \| "Mobile"`). |
+| `Library:SetDensity(mode: DensityMode): boolean` | Sets `"Auto"`, `"Compact"`, or `"Touch"` control spacing/height density. |
+| `Library:GetDensity(): ResolvedDensityMode` | Returns active resolved density (`"Compact" \| "Touch"`). |
+| `Library:SetResponsiveConfig(config: ResponsiveConfig)` | Updates breakpoint, compact sidebar width, label hiding, and safe-area inset rules live. |
+| `Library:OnLayoutChanged(callback)` | Subscribes to `(layout, density)` changes; returns an unsubscribe function. |
+| `Library:SetMobileToggleConfig(config: MobileToggleConfig)` | Configures `MobileToggle` sizing, text, icon, corner radius, snap-to-edge, hide-when-open, and callbacks. |
+| `Library:SetMobileToggleVisibility(modeOrVisible)` | Accepts `boolean \| "Auto" \| "Always" \| "Never"`; returns `boolean`. |
+| `Library:GetMobileToggleFrame(): Frame?` | Returns the `MobileToggle` outer `Frame` (also exposed as `Library.MobileToggleFrame`). |
+| `Library:SetActionDockConfig(config: ActionDockConfig)` | Configures `ActionDock` orientation, spacing, button dimensions, font/colors, and position callback. |
+| `Library:SetActionDockVisibility(modeOrVisible)` | Accepts `boolean \| "Auto" \| "Always" \| "Never"`; returns `boolean`. |
+| `Library:GetActionDockFrame(): Frame?` | Returns the `ActionDock` outer `Frame` (also exposed as `Library.ActionDockFrame`). |
+| `Library:SetActionDockLayout(layout: ActionDockLayout): boolean` | Switches between `"Dock"` (single bar, default) and `"Floating"` (independent per-button positions). |
+| `Library:GetActionDockLayout(): ActionDockLayout` | Returns active ActionDock layout (`"Dock" \| "Floating"`). |
+| `Library:SetActionDockLocked(locked: boolean)` | Locks/unlocks dragging individual `"Floating"` chips (defaults to `true` so `Hold` binds never conflict with drags). |
+| `Library:IsActionDockLocked(): boolean` | Returns whether `"Floating"` chips are locked for gameplay interaction. |
+| `Library:SetActionButtonPosition(idx: string, position: UDim2): boolean` | Sets and viewport-clamps an individual `"Floating"` chip position by `KeyPicker` index. |
+| `Library:GetActionButtonPositions(): { [string]: UDim2 }` | Returns shallow copy of custom `"Floating"` chip positions. |
+| `Library:ResetActionButtonPositions()` | Clears stored `"Floating"` chip positions and restores default cascade slots. |
+| `Library:GetPinnedActions(): { string }` | Returns ordered `KeyPicker` indexes currently pinned to `ActionDock`. |
 | `Library:RegisterIcon(name: string, source: string)` | Registers a named icon (`rbxassetid://`, URL, or file path). |
 | `Library:SetIconFolder(folderPath: string)` | Sets local workspace icon cache folder (default `"DevoidUI/icons"`). |
 | `Library:SetIconBaseUrl(baseUrl: string?)` | Sets remote CDN base URL for short icon names. |
@@ -325,6 +363,8 @@ local ok, err = Loader:Wait()
   - `Window:SetSearchConfig(config: SearchConfig)` / `Window:SetSearchVisible(visible: boolean)` / `Window:SetSearchPlaceholder(text: string)`
   - `Window:SetSearchText(query: string)` / `Window:ClearSearch()` / `Window:FocusSearch()`
   - `Window:SetBackdropDim(enabled: boolean)` / `Window:SetFlipAnimation(enabled: boolean)` / `Window:PulseSpecular()`
+  - `Window:SetCustomCursor(enabled: boolean | "Auto")` / `Window:SetMinimizeButtonMode(mode: boolean | "Auto")` (`SetCloseButtonMode` alias)
+  - `Window:IsSingleColumn(): boolean` / `Window:GetSidebarWidth(): number`
 - **Tab**:
   - `Tab:AddLeftGroupbox(title: string)` / `Tab:AddRightGroupbox(title: string)` / `Tab:AddGroupbox(title | { Name, Side = 1 | 2 })`
   - `Tab:AddLeftTabbox(title?: string)` / `Tab:AddRightTabbox(title?: string)` / `Tab:AddTabbox({ Name?, Side = 1 | 2 }?)`
@@ -484,7 +524,7 @@ StatusLabel:AddKeyPicker("LabelBind", { Default = "F", Mode = "Toggle" })
 
 ### KeyPicker (`Library.Options[idx]`)
 
-Modes: `"Always"` (always active), `"Toggle"` (flips active state on press), `"Hold"` (active while held), `"Keypress"` (momentary press: active & fires on press, resets on release). Bound keybinds (`NoUI = false`) stay visible in `KeybindList` and highlight in `AccentPrimary` when active vs `TextMuted` when inactive (LinoriaLib style).
+Modes: `"Always"` (always active), `"Toggle"` (flips active state on press), `"Hold"` (active while held), `"Keypress"` (momentary press: active & fires on press, resets on release). Bound keybinds (`NoUI = false`) stay visible in `KeybindList` and highlight in `AccentPrimary` when active vs `TextMuted` when inactive (LinoriaLib style). On touchscreens, tapping a KeyPicker opens an inline popover (`Pin` to `ActionDock`, `Bind Key`, `Clear`, and modes) instead of trapping the user in `"..."` key capture.
 
 ```luau
 local Bind = SomeToggle:AddKeyPicker("SilentKey", {
@@ -493,15 +533,18 @@ local Bind = SomeToggle:AddKeyPicker("SilentKey", {
 	Mode = "Toggle",
 	Modes = { "Always", "Toggle", "Hold", "Keypress" },
 	SyncToggleState = true,
-	NoUI = false, -- true hides this bind from KeybindList HUD
+	PinToMobile = false, -- true pins this action as an on-screen button in ActionDock
+	NoUI = false, -- true hides this bind from KeybindList HUD & ActionDock
 	Tooltip = "Bind key",
 	Ignore = false,
 	Callback = function(active: boolean) end,
-	ChangedCallback = function(keyEnum: Enum.KeyCode | Enum.UserInputType) end,
+	ChangedCallback = function(keyName: string) end,
 })
 
 local isActive = Bind:GetState() -- Always check GetState() in combat/render loops
 Bind:SetValue({ "E", "Hold" })
+Bind:SetPinned(true) -- Pin/unpin to ActionDock at runtime (persisted by SaveManager)
+local isPinned = Bind:IsPinned()
 Bind:OnClick(function(active) end)
 Bind:DoClick()
 Bind:OnChanged(function(keyName) end)
@@ -752,6 +795,69 @@ Library:SetMaxNotifications(6)
 Library:Notify("Saved", "Profile applied", 3, "Success") -- Tones: "Info" | "Success" | "Warning" | "Danger"
 ```
 
+### Mobile, Touch & Responsive Customization
+
+DevoidUI classifies pointer mode (`"Desktop"` vs `"Touch"` via `UserInputService.TouchEnabled`/`MouseEnabled` and live `LastInputTypeChanged`) independently from viewport size (`"Desktop"`, `"Compact"` when `X <= 1024 or Y < 600`, and `"Mobile"` when `X < 600` or touch phone dims `<= 460x960`). Because **ActionDock** already provides dedicated on-screen chips for mobile keybinds, scripts can cleanly hide the desktop `KeybindList` HUD when on Touch/Mobile:
+
+```luau
+-- Configure floating toggle, quick-action dock, and phone breakpoints
+local Window = Library:CreateWindow({
+	Title = "devoid",
+	ShowMinimizeButton = "Auto", -- Shows TopHeader minimize button on Touch ("Always"/"Never"/boolean supported)
+	MobileToggle = {
+		Enabled = "Auto", -- "Auto" | "Always" | "Never" | boolean
+		Text = "UI",
+		Icon = "main",
+		Size = Vector2.new(44, 44),
+		CornerRadius = 0, -- Concentric inner corner computes max(0, r - 1)
+		SnapToEdge = true,
+		HideWhenOpen = false,
+	},
+	ActionDock = {
+		Enabled = "Auto", -- Shows automatically on Touch whenever >=1 KeyPicker is pinned
+		Layout = "Dock", -- "Dock" (single bar, default) | "Floating" (independent draggable chips)
+		Locked = true, -- When "Floating", unlock (false) to drag individual chips without triggering Hold binds
+		Orientation = "Horizontal", -- "Horizontal" | "Vertical" (applies to "Dock")
+		Draggable = true,
+		ShowMode = false,
+		ButtonHeight = 36,
+		MinButtonWidth = 56,
+		Spacing = 4,
+		ButtonPositions = {}, -- Optional { [keyPickerIdx] = UDim2 } map for "Floating" layout
+		OnButtonPositionChanged = function(idx, pos) end, -- Fires once per finished Floating chip drag
+	},
+	Responsive = {
+		LayoutMode = "Auto", -- "Auto" | "Desktop" | "Compact" | "Mobile"
+		Density = "Auto", -- "Auto" | "Compact" | "Touch" (expands rows/inputs to touch-friendly 28px/24px)
+		SingleColumnBreakpoint = 420, -- Collapses 2-column tabs without reparenting widgets (0 disables)
+		CompactSidebarWidth = 58, -- Mobile sidebar rail width
+		HideSidebarLabelsOnMobile = true,
+		SafeAreaPadding = true, -- Respects GuiService:GetGuiInset() for notch/top-bar clearance
+	},
+})
+
+-- Hide desktop KeybindList on Touch mode (ActionDock replaces it for pinned keybinds)
+Library:SetKeybindListVisibility(not Library:IsTouchInput())
+Library:OnInputModeChanged(function(mode)
+	Library:SetKeybindListVisibility(mode ~= "Touch")
+end)
+
+-- Optional developer-pinned touch quick-action buttons (users can also Pin any KeyPicker via tap popover)
+AimToggle:AddKeyPicker("AimKey", {
+	Text = "Aim",
+	Default = "MouseButton2",
+	Mode = "Hold",
+	SyncToggleState = true,
+	PinToMobile = true,
+})
+```
+
+> **Touch Gesture Summary:**
+> - **Sliders:** Quick tap jumps to value; drag past `TouchDragThreshold` (`8px`) scrubs smoothly (isolated per finger); hold stationary for `LongPressDuration` (`0.42s`) to type an exact number without mutating the pre-hold value.
+> - **KeyPickers:** Tapping opens a mobile action popover (`Pin`/`Unpin`, `Bind Key`, `Clear`, mode list) with zero `"..."` keyboard traps.
+> - **ColorPickers:** Drag SV/Hue/Alpha cleanly with touch and tap inline `Copy` / `Paste` buttons instead of right-clicking.
+> - **Config Persistence:** `SaveManager` saves `pinned` state per `KeyPicker` and stays backwards-compatible with legacy config files (defaulting missing `pinned` fields to unpinned).
+
 ---
 
 ## 6. Persistence: SaveManager & ThemeManager
@@ -868,12 +974,16 @@ When generating scripts that consume DevoidUI:
 │   ├── Init.luau                   # Library entrypoint, lifecycle, and top-level API
 │   ├── Types.luau                  # Strict Luau public contract types
 │   ├── Addons/                     # SaveManager.luau, ThemeManager.luau
-│   ├── Components/                 # Common.luau (shared UI & fuzzy search), Widgets.luau
-│   ├── Containers/                 # Window.luau, Tab.luau, Groupbox.luau, Tabbox.luau, Hud.luau, Loader.luau
-│   └── Core/                       # Services.luau, Registry.luau, Theme.luau, Overlay.luau, Icons.luau, BuiltinIcons.luau, BuiltinBrand.luau, Serializer.luau
+│   ├── Components/                 # Common.luau (shared UI & fuzzy search), Widgets/
+│   ├── Containers/                 # Window.luau, Tab.luau, Groupbox.luau, Tabbox.luau, Hud.luau, Loader.luau, MobileToggle.luau, ActionDock.luau
+│   └── Core/                       # Services.luau, Registry.luau, Input.luau, Layout.luau, Theme.luau, Overlay.luau, Icons.luau, BuiltinIcons.luau, BuiltinBrand.luau, Serializer.luau
 ├── tests/
 │   ├── serializer.spec.luau        # Pure-Luau serializer & hex/math unit suite
-│   └── library_contract.spec.luau  # End-to-end bundle, cross-env, and customization contract suite
+│   ├── library_contract.spec.luau  # End-to-end bundle, cross-env, and customization contract suite
+│   ├── phase1_touch_input.spec.luau # Touch FSM, multi-touch isolation, KeyPicker popover & cursor gating
+│   ├── phase2_mobile_toggle.spec.luau # MobileToggle, MinimizeWindowButton, snapping & resize clamp tests
+│   ├── phase3_responsive_layout.spec.luau # Breakpoints, single-column collapse, density & safe-area popovers
+│   └── phase4_action_dock.spec.luau # ActionDock pinning, multi-finger hold isolation & pinned persistence
 └── tools/
     └── bundle.mjs                  # PNG validator, BuiltinIcons generator, and Luau bundler
 ```
@@ -885,6 +995,10 @@ When generating scripts that consume DevoidUI:
 node tools/bundle.mjs
 
 # Run pure-Luau test suites
+luau.exe tests/phase1_touch_input.spec.luau
+luau.exe tests/phase2_mobile_toggle.spec.luau
+luau.exe tests/phase3_responsive_layout.spec.luau
+luau.exe tests/phase4_action_dock.spec.luau
 luau.exe tests/serializer.spec.luau
 luau.exe tests/library_contract.spec.luau
 ```
