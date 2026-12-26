@@ -5688,12 +5688,15 @@ __modules["Containers/MobileToggle"] = function()
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Icons = __require("Core/Icons")
+	local BuiltinBrand = __require("Core/BuiltinBrand")
 	local Common = __require("Components/Common")
 
 	local DEFAULT_SIZE = Vector2.new(44, 44)
+	local DEFAULT_LOGO_SIZE = Vector2.new(72, 44)
 	local MIN_SIZE = Vector2.new(32, 32)
 	local MAX_SIZE = Vector2.new(180, 72)
 	local VIEWPORT_MARGIN = 8
+	local WHITE = Color3.new(1, 1, 1)
 
 	local MobileToggle = {
 		_outer = nil :: Frame?,
@@ -5707,9 +5710,12 @@ __modules["Containers/MobileToggle"] = function()
 		_outerCorner = nil :: UICorner?,
 		_innerCorner = nil :: UICorner?,
 		_mode = "Auto" :: Types.MobileToggleMode,
-		_rawText = "D",
+		_rawText = "",
+		_iconRequestId = 0,
+		_hasExplicitIcon = false,
+		_isBrandLogo = true,
 		_hasExplicitSize = false,
-		_size = DEFAULT_SIZE,
+		_size = DEFAULT_LOGO_SIZE,
 		_cornerRadius = 0,
 		_draggable = true,
 		_snapToEdge = false,
@@ -5807,6 +5813,15 @@ __modules["Containers/MobileToggle"] = function()
 		end
 	end
 
+	local function syncIconAppearance()
+		local icon = MobileToggle._icon
+		if not icon then
+			return
+		end
+		local resolvedColor = MobileToggle._iconColor or (if MobileToggle._isBrandLogo then WHITE else nil)
+		Common.applyOptionalColor(icon, "ImageColor3", resolvedColor, "AccentPrimary")
+	end
+
 	local function syncDimensionsAndText()
 		local outer = MobileToggle._outer
 		local label = MobileToggle._label
@@ -5815,16 +5830,31 @@ __modules["Containers/MobileToggle"] = function()
 			return
 		end
 
-		local displayText = if MobileToggle._lowercase then string.lower(MobileToggle._rawText) else MobileToggle._rawText
+		local hasIcon = icon ~= nil and icon.Visible == true
+		local rawText = MobileToggle._rawText
+		-- Fall back to compact text glyph only if icon asset could not resolve (e.g., degraded environment without getcustomasset).
+		if rawText == "" and not hasIcon then
+			rawText = "D"
+		end
+		local displayText = if MobileToggle._lowercase then string.lower(rawText) else rawText
 		label.Text = displayText
 		label.Visible = displayText ~= ""
 
-		local hasIcon = icon ~= nil and icon.Visible == true
+		if icon then
+			icon.Size = if displayText == ""
+				then UDim2.fromScale(1, 1)
+				else UDim2.fromOffset(16, 16)
+		end
+
 		local targetWidth: number
 		local targetHeight: number
 		if MobileToggle._hasExplicitSize then
 			targetWidth = math.clamp(math.round(MobileToggle._size.X), MIN_SIZE.X, MAX_SIZE.X)
 			targetHeight = math.clamp(math.round(MobileToggle._size.Y), MIN_SIZE.Y, MAX_SIZE.Y)
+		elseif hasIcon and displayText == "" then
+			local baseSize = if MobileToggle._isBrandLogo then DEFAULT_LOGO_SIZE else DEFAULT_SIZE
+			targetWidth = baseSize.X
+			targetHeight = baseSize.Y
 		else
 			local estimatedTextWidth = if displayText ~= ""
 				then math.ceil(#displayText * (label.TextSize * 0.62))
@@ -5837,6 +5867,37 @@ __modules["Containers/MobileToggle"] = function()
 
 		MobileToggle._size = Vector2.new(targetWidth, targetHeight)
 		outer.Size = UDim2.fromOffset(targetWidth, targetHeight)
+	end
+
+	local function applyIconSource(source: string?, isBrandLogo: boolean)
+		local icon = MobileToggle._icon
+		MobileToggle._iconRequestId += 1
+		local requestId = MobileToggle._iconRequestId
+		if not icon then
+			MobileToggle._isBrandLogo = isBrandLogo
+			return
+		end
+		if source == nil or source == "" then
+			MobileToggle._isBrandLogo = false
+			icon.Image = ""
+			icon.Visible = false
+			syncIconAppearance()
+			syncDimensionsAndText()
+			MobileToggle.clampToViewport()
+			return
+		end
+		Icons.resolveAsync(source, function(assetId: string)
+			local targetIcon = MobileToggle._icon
+			if not targetIcon or targetIcon.Parent == nil or MobileToggle._iconRequestId ~= requestId then
+				return
+			end
+			MobileToggle._isBrandLogo = isBrandLogo
+			targetIcon.Image = assetId
+			targetIcon.Visible = true
+			syncIconAppearance()
+			syncDimensionsAndText()
+			MobileToggle.clampToViewport()
+		end, icon)
 	end
 
 	local function snapPositionToNearestEdge(currentPosition: UDim2): UDim2
@@ -5917,6 +5978,13 @@ __modules["Containers/MobileToggle"] = function()
 		end
 		if config.Text ~= nil then
 			MobileToggle._rawText = tostring(config.Text)
+			if config.Icon == nil and not MobileToggle._hasExplicitIcon then
+				if MobileToggle._rawText == "" then
+					applyIconSource(BuiltinBrand.LogoName, true)
+				else
+					applyIconSource(nil, false)
+				end
+			end
 			sizeOrTextDirty = true
 		end
 		if config.FontRole ~= nil and MobileToggle._label then
@@ -5965,26 +6033,14 @@ __modules["Containers/MobileToggle"] = function()
 		end
 		if config.IconColor ~= nil then
 			MobileToggle._iconColor = config.IconColor
-			if MobileToggle._icon then
-				Common.applyOptionalColor(MobileToggle._icon, "ImageColor3", MobileToggle._iconColor, "AccentPrimary")
-			end
+			syncIconAppearance()
 		end
-		if config.Icon ~= nil and MobileToggle._icon then
+		if config.Icon ~= nil then
+			MobileToggle._hasExplicitIcon = true
 			if config.Icon == "" then
-				MobileToggle._icon.Image = ""
-				MobileToggle._icon.Visible = false
-				sizeOrTextDirty = true
+				applyIconSource(nil, false)
 			else
-				Icons.resolveAsync(config.Icon, function(assetId: string)
-					local icon = MobileToggle._icon
-					if not icon or icon.Parent == nil then
-						return
-					end
-					icon.Image = assetId
-					icon.Visible = true
-					syncDimensionsAndText()
-					MobileToggle.clampToViewport()
-				end, MobileToggle._icon)
+				applyIconSource(config.Icon, config.Icon == BuiltinBrand.LogoName)
 			end
 		end
 		if config.OnPositionChanged ~= nil then
@@ -6018,8 +6074,8 @@ __modules["Containers/MobileToggle"] = function()
 		local initialTop = getTopSafeMargin() + 4
 		local outer, inner, outerStroke = Common.createLinoriaBox(
 			hudLayer,
-			UDim2.fromOffset(DEFAULT_SIZE.X, DEFAULT_SIZE.Y),
-			UDim2.new(1, -(DEFAULT_SIZE.X + 12), 0, initialTop),
+			UDim2.fromOffset(DEFAULT_LOGO_SIZE.X, DEFAULT_LOGO_SIZE.Y),
+			UDim2.new(1, -(DEFAULT_LOGO_SIZE.X + 12), 0, initialTop),
 			"BgSidebar",
 			Registry.zLayers.Hud + 6,
 			false,
@@ -6056,8 +6112,8 @@ __modules["Containers/MobileToggle"] = function()
 		local contentRow = Theme.create("Frame", {
 			Name = "ContentRow",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.new(1, -12, 1, -8),
+			Position = UDim2.new(0.5, 0, 0.5, 1),
+			Size = UDim2.new(1, -12, 1, -10),
 			BackgroundTransparency = 1,
 			ZIndex = Registry.zLayers.Hud + 8,
 			Parent = inner,
@@ -6069,15 +6125,14 @@ __modules["Containers/MobileToggle"] = function()
 		local icon = Theme.create("ImageLabel", {
 			Name = "ToggleIcon",
 			LayoutOrder = 1,
-			Size = UDim2.fromOffset(16, 16),
+			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			ScaleType = Enum.ScaleType.Fit,
+			ImageColor3 = WHITE,
 			Image = "",
 			Visible = false,
 			ZIndex = Registry.zLayers.Hud + 8,
 			Parent = contentRow,
-		}, {
-			ImageColor3 = "AccentPrimary",
 		}) :: ImageLabel
 
 		local label = Theme.create("TextLabel", {
@@ -6086,7 +6141,8 @@ __modules["Containers/MobileToggle"] = function()
 			Size = UDim2.fromOffset(0, 18),
 			AutomaticSize = Enum.AutomaticSize.X,
 			BackgroundTransparency = 1,
-			Text = "d",
+			Text = "",
+			Visible = false,
 			TextSize = 13,
 			FontFace = Theme.Fonts.Mono,
 			TextXAlignment = Enum.TextXAlignment.Center,
@@ -6195,9 +6251,12 @@ __modules["Containers/MobileToggle"] = function()
 			MobileToggle.syncVisibility()
 		end)
 
-		syncDimensionsAndText()
 		syncOpenStateVisuals()
-		MobileToggle.clampToViewport()
+		applyIconSource(BuiltinBrand.LogoName, true)
+		if not icon.Visible then
+			syncDimensionsAndText()
+			MobileToggle.clampToViewport()
+		end
 		MobileToggle.syncVisibility()
 	end
 
@@ -6217,9 +6276,12 @@ __modules["Containers/MobileToggle"] = function()
 		MobileToggle._outerCorner = nil
 		MobileToggle._innerCorner = nil
 		MobileToggle._mode = "Auto"
-		MobileToggle._rawText = "D"
+		MobileToggle._rawText = ""
+		MobileToggle._iconRequestId = 0
+		MobileToggle._hasExplicitIcon = false
+		MobileToggle._isBrandLogo = true
 		MobileToggle._hasExplicitSize = false
-		MobileToggle._size = DEFAULT_SIZE
+		MobileToggle._size = DEFAULT_LOGO_SIZE
 		MobileToggle._cornerRadius = 0
 		MobileToggle._draggable = true
 		MobileToggle._snapToEdge = false
