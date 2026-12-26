@@ -390,6 +390,55 @@ env.writefile = function(path, contents) virtualFiles[path] = contents end
 env.delfile = function(path) virtualFiles[path] = nil end
 env.listfiles = function(_) return {} end
 
+local TEST_B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local TEST_B64_LOOKUP = table.create(256, -1)
+for idx = 1, #TEST_B64_ALPHABET do
+	TEST_B64_LOOKUP[string.byte(TEST_B64_ALPHABET, idx)] = idx - 1
+end
+
+local function mockBase64Decode(encoded: string): string
+	local len = #encoded
+	if len == 0 or len % 4 ~= 0 then
+		return ""
+	end
+	local padding = 0
+	if string.byte(encoded, len) == 61 then
+		padding = 1
+		if string.byte(encoded, len - 1) == 61 then
+			padding = 2
+		end
+	end
+	local outLen = (len // 4) * 3 - padding
+	if outLen <= 0 then
+		return ""
+	end
+	local out = buffer.create(outLen)
+	local w = 0
+	for r = 1, len, 4 do
+		local v1 = TEST_B64_LOOKUP[string.byte(encoded, r) or 0] or -1
+		local v2 = TEST_B64_LOOKUP[string.byte(encoded, r + 1) or 0] or -1
+		local c3 = string.byte(encoded, r + 2)
+		local c4 = string.byte(encoded, r + 3)
+		local v3 = if c3 == 61 then -1 else (TEST_B64_LOOKUP[c3 or 0] or -1)
+		local v4 = if c4 == 61 then -1 else (TEST_B64_LOOKUP[c4 or 0] or -1)
+		buffer.writeu8(out, w, bit32.bor(bit32.lshift(v1, 2), bit32.rshift(v2, 4)))
+		w += 1
+		if v3 >= 0 and w < outLen then
+			buffer.writeu8(out, w, bit32.band(bit32.bor(bit32.lshift(v2, 4), bit32.rshift(v3, 2)), 255))
+			w += 1
+		end
+		if v4 >= 0 and w < outLen then
+			buffer.writeu8(out, w, bit32.band(bit32.bor(bit32.lshift(v3, 6), v4), 255))
+			w += 1
+		end
+	end
+	return buffer.tostring(out)
+end
+
+env.crypt = {
+	base64decode = mockBase64Decode,
+}
+
 local loadDevoidBundle = require("./harness/DevoidUITestBundle")
 
 local function findDescendant(root: any, predicate: (inst: any) -> boolean): any?
@@ -437,12 +486,22 @@ describe("Phase 2: MobileToggle & MinimizeButton Auto Visibility + Desktop Parit
 			FlipAnimation = false,
 		})
 		local toggleFrame = Library:GetMobileToggleFrame()
+		local toggleIcon = findDescendant(toggleFrame, function(c) return c.Name == "ToggleIcon" end)
+		local toggleLabel = findDescendant(toggleFrame, function(c) return c.Name == "ToggleLabel" end)
 		local searchWrap = findDescendant(window.MainFrame, function(c) return c.Name == "SearchWrap" end)
 		local minimizeBtn = findDescendant(window.MainFrame, function(c) return c.Name == "MinimizeWindowButton" end)
 		local minimizeVisual = findDescendant(minimizeBtn, function(c) return c.Name == "MinimizeVisual" end)
 		local minimizeBar = findDescendant(minimizeVisual, function(c) return c.Name == "MinimizeBar" end)
 
 		assertTrue(toggleFrame ~= nil, "MobileToggle frame must be initialized in HudLayer")
+		assertTrue(toggleIcon.Visible, "MobileToggle must render hardcoded DEVOID logo inside its container by default")
+		assertTrue(string.find(toggleIcon.Image, "devoid_wordmark", 1, true) ~= nil, "Default MobileToggle logo must resolve BuiltinBrand devoid_wordmark")
+		assertEqual(toggleIcon.ImageColor3.R, 1, "Default logo must preserve full-color R=1 without accent tinting")
+		assertEqual(toggleIcon.ImageColor3.G, 1, "Default logo must preserve full-color G=1 without accent tinting")
+		assertEqual(toggleIcon.ImageColor3.B, 1, "Default logo must preserve full-color B=1 without accent tinting")
+		assertFalse(toggleLabel.Visible, "Logo-only default MobileToggle must hide fallback text label")
+		assertEqual(toggleFrame.Size.X.Offset, 72, "Default logo MobileToggle width must be 72px")
+		assertEqual(toggleFrame.Size.Y.Offset, 44, "Default logo MobileToggle height must be 44px")
 		assertFalse(toggleFrame.Visible, "MobileToggle must stay hidden on Desktop in Auto mode")
 		assertFalse(minimizeBtn.Visible, "MinimizeWindowButton must stay hidden on Desktop in Auto mode")
 		assertEqual(minimizeBtn.Size.X.Offset, 44, "MinimizeWindowButton must keep 44px Fitts's Law hit width")
@@ -521,9 +580,11 @@ describe("Phase 2: Developer Customization & Concentric Visual Craft", function(
 			Icon = "rbxassetid://999888",
 			CornerRadius = 0,
 		})
+		-- Verify Desktop-only custom icon uses AccentPrimary tint and 16x16 pairing alongside Text
 		local iconImg = findDescendant(toggleFrame, function(c) return c.Name == "ToggleIcon" end)
 		assertTrue(iconImg.Visible, "Custom Icon should display on MobileToggle")
 		assertEqual(iconImg.Image, "rbxassetid://999888", "Resolved Icon asset should apply")
+		assertEqual(iconImg.ImageColor3, Library.Theme.Current.AccentPrimary, "Custom monochrome Icon should use AccentPrimary by default")
 		assertNil(findDescendant(toggleFrame, function(c) return c.ClassName == "UICorner" and c.Parent == toggleFrame end), "CornerRadius = 0 should remove outer UICorner")
 
 		assertTrue(Library:SetMobileToggleVisibility(false), "SetMobileToggleVisibility(false) should succeed")
@@ -554,6 +615,35 @@ describe("Phase 2: Developer Customization & Concentric Visual Craft", function(
 		local compatMinBtn = findDescendant(compatWindow.MainFrame, function(c) return c.Name == "MinimizeWindowButton" end)
 		assertTrue(compatMinBtn.Visible, "Legacy ShowCloseButton = true must remain supported as an alias")
 		LibraryCompat:Unload()
+
+		-- Verify clearing Text = "" restores hardcoded devoid_wordmark logo at 72x44 and explicit IconColor overrides tint
+		resetEnv(true, false, 844, 390, 24)
+		local LibraryLogoToggle = loadDevoidBundle(env)
+		LibraryLogoToggle:CreateWindow({
+			Title = "RestoreLogo",
+			AutoShow = false,
+			FlipAnimation = false,
+			MobileToggle = { Text = "Menu" },
+		})
+		local restoreFrame = LibraryLogoToggle:GetMobileToggleFrame() :: any
+		local restoreIcon = findDescendant(restoreFrame, function(c) return c.Name == "ToggleIcon" end)
+		local restoreLabel = findDescendant(restoreFrame, function(c) return c.Name == "ToggleLabel" end)
+		assertFalse(restoreIcon.Visible, "Explicit Text without Icon should hide default wordmark")
+		assertEqual(restoreLabel.Text, "menu", "Explicit Text should render on MobileToggle")
+
+		LibraryLogoToggle:SetMobileToggleConfig({ Text = "" })
+		assertTrue(restoreIcon.Visible, "Clearing Text back to '' must restore default devoid_wordmark logo")
+		assertFalse(restoreLabel.Visible, "Restored logo mode must hide fallback label")
+		assertEqual(restoreFrame.Size.X.Offset, 72, "Restored logo width must be 72px")
+		assertEqual(restoreFrame.Size.Y.Offset, 44, "Restored logo height must be 44px")
+		assertEqual(restoreIcon.ImageColor3.R, 1, "Restored logo must preserve R=1 full-color artwork")
+		assertEqual(restoreIcon.ImageColor3.G, 1, "Restored logo must preserve G=1 full-color artwork")
+		assertEqual(restoreIcon.ImageColor3.B, 1, "Restored logo must preserve B=1 full-color artwork")
+
+		local explicitTint = Color3Mock.fromRGB(0, 240, 200)
+		LibraryLogoToggle:SetMobileToggleConfig({ IconColor = explicitTint })
+		assertEqual(restoreIcon.ImageColor3, explicitTint, "Explicit IconColor must override default WHITE logo tint")
+		LibraryLogoToggle:Unload()
 	end)
 end)
 
@@ -688,7 +778,7 @@ describe("Phase 2: HideWhenOpen, TopHeader Minimize Flow, Viewport Resize & Unlo
 
 		-- Shrinking viewport (e.g. rotation to portrait 390x844) clamps custom MobileToggle position inside new width
 		screenGui.AbsoluteSize = env.Vector2.new(390, 844)
-		assertTrue(toggleFrame.Position.X.Offset + 44 <= 390 - 8, "Viewport shrink must clamp MobileToggle inside 390px width")
+		assertTrue(toggleFrame.Position.X.Offset + 72 <= 390 - 8, "Viewport shrink must clamp 72px MobileToggle inside 390px width")
 
 		Library:Unload()
 		assertNil(Library:GetMobileToggleFrame(), "Unload must clear MobileToggleFrame reference")
@@ -703,6 +793,36 @@ describe("Phase 2: HideWhenOpen, TopHeader Minimize Flow, Viewport Resize & Unlo
 		local toggle2 = Library2:GetMobileToggleFrame() :: any
 		assertFalse(toggle2.Visible, "Re-init on Desktop must reset MobileToggle mode to Auto (hidden on Desktop)")
 		Library2:Unload()
+	end)
+end)
+
+describe("Phase 2: Degraded Environment Logo Fallback", function()
+	test("falls back cleanly to compact 'd' text glyph when base64decode/getcustomasset is unavailable", function()
+		resetEnv(true, false, 844, 390, 24)
+		local degradedEnv = setmetatable(table.clone(env), { __index = getfenv() })
+		degradedEnv.crypt = nil
+		degradedEnv.base64decode = nil
+		degradedEnv.getcustomasset = nil
+
+		local LibraryDegraded = loadDevoidBundle(degradedEnv)
+		LibraryDegraded:CreateWindow({
+			Title = "DegradedLogoFallback",
+			AutoShow = false,
+			FlipAnimation = false,
+		})
+
+		local toggleFrame = LibraryDegraded:GetMobileToggleFrame() :: any
+		local toggleIcon = findDescendant(toggleFrame, function(c) return c.Name == "ToggleIcon" end)
+		local toggleLabel = findDescendant(toggleFrame, function(c) return c.Name == "ToggleLabel" end)
+
+		assertTrue(toggleFrame.Visible, "Degraded Touch environment must still display MobileToggle")
+		assertFalse(toggleIcon.Visible, "Unresolved logo must keep ToggleIcon hidden cleanly")
+		assertTrue(toggleLabel.Visible, "Degraded fallback must display ToggleLabel instead of blank box")
+		assertEqual(toggleLabel.Text, "d", "Degraded fallback label must render compact 'd' glyph")
+		assertEqual(toggleFrame.Size.X.Offset, 44, "Degraded text fallback must compact to 44px width")
+		assertEqual(toggleFrame.Size.Y.Offset, 44, "Degraded text fallback must keep 44px Fitts's Law height")
+
+		LibraryDegraded:Unload()
 	end)
 end)
 
