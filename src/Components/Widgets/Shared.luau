@@ -1,6 +1,7 @@
 --!strict
 
 local Registry = require("../../Core/Registry")
+local Layout = require("../../Core/Layout")
 local Theme = require("../../Core/Theme")
 local Overlay = require("../../Core/Overlay")
 local Common = require("../Common")
@@ -104,13 +105,14 @@ end
 function Shared.bindAttachmentRowLayout(row: GuiObject, primaryLabel: TextLabel, attachments: Frame): () -> ()
 	local lastRowHeight = -1
 	local function syncLayout()
-		local rowHeight = Common.computeLineHeight(primaryLabel.TextSize, 6, 18)
+		local minRowHeight = Layout.getDensityMetrics().rowMinHeight
+		local rowHeight = Common.computeLineHeight(primaryLabel.TextSize, 6, minRowHeight)
 		if rowHeight == lastRowHeight then
 			return
 		end
 		lastRowHeight = rowHeight
 		row.Size = UDim2.new(1, 0, 0, rowHeight)
-		attachments.Size = UDim2.fromOffset(0, Common.computeLineHeight(primaryLabel.TextSize, 4, 16))
+		attachments.Size = UDim2.fromOffset(0, Common.computeLineHeight(primaryLabel.TextSize, 4, math.max(16, minRowHeight - 2)))
 	end
 	syncLayout()
 	Theme.registerTextLayoutCallback(row, syncLayout)
@@ -129,7 +131,7 @@ function Shared.bindTitledBoxLayout(
 	local lastTitleHeight = -1
 	local function syncLayout()
 		local titleHeight = if titleLabel then Common.computeLineHeight(titleLabel.TextSize, 3, 15) else 0
-		local boxHeight = Common.computeLineHeight(resolveBoxTextSize(), 8, 20)
+		local boxHeight = Common.computeLineHeight(resolveBoxTextSize(), 8, Layout.getDensityMetrics().boxMinHeight)
 		local boxY = if titleLabel then titleHeight + 3 else 0
 		local rowHeight = boxY + boxHeight
 

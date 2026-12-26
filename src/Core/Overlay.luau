@@ -2,6 +2,8 @@
 
 local Services = require("./Services")
 local Registry = require("./Registry")
+local Input = require("./Input")
+local Layout = require("./Layout")
 local Theme = require("./Theme")
 local Common = require("../Components/Common")
 local Types = require("../Types")
@@ -68,7 +70,7 @@ function Overlay.bindTooltip(target: GuiObject, text: string?)
 	local displayText = Common.formatText(text)
 
 	Registry.trackSignal(target.MouseEnter:Connect(function()
-		if Registry.activeDrag ~= nil or Registry.isUnloaded then
+		if not Input.hasHoverPointer() or Registry.activeDrag ~= nil or Registry.isUnloaded then
 			return
 		end
 		local tooltipFrame = Registry.tooltipFrame
@@ -133,26 +135,30 @@ function Overlay.placeBelowAnchor(popover: GuiObject, anchor: GuiObject, widthOf
 	local layerPos = overlayLayer.AbsolutePosition
 	local anchorPos = anchor.AbsolutePosition
 	local anchorSize = anchor.AbsoluteSize
-	local layerSize = overlayLayer.AbsoluteSize
+	local layerSize = Common.getViewportSize(overlayLayer) or overlayLayer.AbsoluteSize
 	local popoverSize = popover.AbsoluteSize
 
 	local relativeX = anchorPos.X - layerPos.X
 	local relativeY = anchorPos.Y - layerPos.Y
 
 	local targetWidth = math.max(popoverSize.X, popover.Size.X.Offset)
-	if widthOffset then
+	if widthOffset ~= nil and widthOffset > 0 then
 		targetWidth = math.max(anchorSize.X + widthOffset, 150)
 	end
 	local popoverHeight = math.max(popoverSize.Y, estimatedHeight or 0)
 
 	local targetX = relativeX
 	local targetY = relativeY + anchorSize.Y + 2
+	local topSafeMargin = math.max(8, Layout.getTopSafeInset() + 8)
 
-	if layerSize.X > 0 and targetX + targetWidth > layerSize.X - 8 then
-		targetX = math.max(8, layerSize.X - targetWidth - 8)
+	if layerSize.X > 0 then
+		targetX = math.clamp(targetX, 8, math.max(8, layerSize.X - targetWidth - 8))
 	end
-	if layerSize.Y > 0 and popoverHeight > 0 and (targetY + popoverHeight > layerSize.Y - 8) and (relativeY > popoverHeight + 8) then
-		targetY = math.max(8, relativeY - popoverHeight - 2)
+	if layerSize.Y > 0 and popoverHeight > 0 then
+		if (targetY + popoverHeight > layerSize.Y - 8) and (relativeY > popoverHeight + topSafeMargin) then
+			targetY = relativeY - popoverHeight - 2
+		end
+		targetY = math.clamp(targetY, topSafeMargin, math.max(topSafeMargin, layerSize.Y - popoverHeight - 8))
 	end
 
 	popover.Position = UDim2.fromOffset(math.round(targetX), math.round(targetY))
@@ -321,6 +327,8 @@ function Overlay.init(screenGui: ScreenGui)
 	Registry.toastLayer = toastLayer
 	Registry.toastListLayout = toastListLayout
 	applyToastLayerLayout(false)
+	Input.init()
+	Layout.init()
 
 	-- Centralized O(1) dispatcher for popovers, keypickers, search shortcut, and window toggles.
 	Registry.trackSignal(Services.UserInputService.InputBegan:Connect(function(input, gameProcessed)
@@ -335,15 +343,14 @@ function Overlay.init(screenGui: ScreenGui)
 			return
 		end
 
-		if
-			input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.MouseButton2
-		then
+		if Input.isDismissPointer(input.UserInputType) then
 			local active = Registry.activePopover
 			if active and active.container.Parent ~= nil and active.container.Visible then
-				-- Skip closing on matching MouseButton press over the anchor trigger so its click handler toggles cleanly.
+				-- Skip closing on matching pointer press over the anchor trigger so its click handler toggles cleanly.
 				local insideContainer = isPointInsideGui(input.Position, active.container)
-				local matchesAnchorButton = active.anchorButton == nil or input.UserInputType == active.anchorButton
+				local matchesAnchorButton = active.anchorButton == nil
+					or input.UserInputType == active.anchorButton
+					or (input.UserInputType == Enum.UserInputType.Touch and active.anchorButton == Enum.UserInputType.MouseButton1)
 				local insideTriggerAnchor = matchesAnchorButton
 					and active.anchor ~= nil
 					and active.anchor.Parent ~= nil
@@ -386,34 +393,53 @@ function Overlay.init(screenGui: ScreenGui)
 	end))
 
 	Registry.trackSignal(Services.UserInputService.InputChanged:Connect(function(input)
-		if input.UserInputType ~= Enum.UserInputType.MouseMovement then
-			return
-		end
 		local dragHandler = Registry.activeDrag
-		local tooltipTarget = Registry.activeTooltipTarget
-		if dragHandler == nil and tooltipTarget == nil then
-			return
-		end
-
-		local position = input.Position
-		if dragHandler then
-			if tooltipTarget then
+		if dragHandler ~= nil then
+			local dragInput = Registry.activeDragInput
+			local isTrackedTouch = dragInput ~= nil and dragInput.UserInputType == Enum.UserInputType.Touch
+			if isTrackedTouch then
+				if input ~= dragInput then
+					return
+				end
+			elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			if Registry.activeTooltipTarget ~= nil then
 				Overlay.hideTooltip()
 			end
+			local position = input.Position
 			dragHandler(position.X, position.Y)
 			return
 		end
-		if tooltipTarget then
-			if tooltipTarget.Parent == nil or not tooltipTarget.Visible then
-				Overlay.hideTooltip()
-			else
-				Overlay.positionTooltip(position.X, position.Y)
-			end
+
+		if input.UserInputType ~= Enum.UserInputType.MouseMovement or not Input.hasHoverPointer() then
+			return
+		end
+		local tooltipTarget = Registry.activeTooltipTarget
+		if tooltipTarget == nil then
+			return
+		end
+		if tooltipTarget.Parent == nil or not tooltipTarget.Visible then
+			Overlay.hideTooltip()
+		else
+			local position = input.Position
+			Overlay.positionTooltip(position.X, position.Y)
 		end
 	end))
 
 	Registry.trackSignal(Services.UserInputService.InputEnded:Connect(function(input, _gameProcessed)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local touchRelease = Registry.activeTouchReleases[input]
+		if touchRelease ~= nil then
+			Registry.activeTouchReleases[input] = nil
+			touchRelease()
+		end
+
+		local dragInput = Registry.activeDragInput
+		if dragInput ~= nil and dragInput.UserInputType == Enum.UserInputType.Touch then
+			if input == dragInput then
+				Registry.endDrag(nil, input)
+			end
+		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
 			Registry.endDrag(nil)
 		end
 

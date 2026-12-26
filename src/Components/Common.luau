@@ -2,6 +2,7 @@
 
 local Services = require("../Core/Services")
 local Registry = require("../Core/Registry")
+local Input = require("../Core/Input")
 local Theme = require("../Core/Theme")
 
 local Common = {}
@@ -382,6 +383,9 @@ function Common.bindHoverHighlight(trigger: GuiObject, targetBorder: Instance, h
 	local token = hoverToken or "AccentPrimary"
 	local propertyName = if targetBorder.ClassName == "UIStroke" then "Color" else "BorderColor3"
 	trigger.MouseEnter:Connect(function()
+		if not Input.hasHoverPointer() then
+			return
+		end
 		Common.tweenBorderToken(targetBorder, propertyName, token)
 	end)
 	trigger.MouseLeave:Connect(function()
@@ -998,13 +1002,15 @@ function Common.clampFramePosition(
 	position: UDim2,
 	renderedSize: Vector2?,
 	viewportSize: Vector2?,
-	margin: number?
+	margin: number?,
+	topMargin: number?
 ): UDim2
 	if viewportSize == nil or viewportSize.X <= 0 or viewportSize.Y <= 0 then
 		return position
 	end
 
 	local pad = margin or 8
+	local topPad = if topMargin ~= nil then math.max(pad, topMargin) else pad
 	local size = renderedSize or targetFrame.AbsoluteSize
 	local anchor = targetFrame.AnchorPoint or Vector2.zero
 	local anchorX = position.X.Scale * viewportSize.X + position.X.Offset
@@ -1019,10 +1025,10 @@ function Common.clampFramePosition(
 		left = math.clamp(left, -size.X + minVisibleX, viewportSize.X - minVisibleX)
 	end
 
-	if size.Y + pad * 2 <= viewportSize.Y then
-		top = math.clamp(top, pad, viewportSize.Y - size.Y - pad)
+	if size.Y + topPad + pad <= viewportSize.Y then
+		top = math.clamp(top, topPad, viewportSize.Y - size.Y - pad)
 	else
-		top = math.clamp(top, pad, math.max(pad, viewportSize.Y - math.min(44, size.Y)))
+		top = math.clamp(top, topPad, math.max(topPad, viewportSize.Y - math.min(44, size.Y)))
 	end
 
 	local clampedAnchorX = left + (size.X * anchor.X)
@@ -1036,11 +1042,40 @@ function Common.clampFramePosition(
 end
 
 -- Compare scalar components directly so plain mock UDim2 tables match real Roblox userdata semantics.
-local function positionsEqual(left: UDim2, right: UDim2): boolean
+function Common.positionsEqual(left: UDim2, right: UDim2): boolean
 	return left.X.Scale == right.X.Scale
 		and left.X.Offset == right.X.Offset
 		and left.Y.Scale == right.Y.Scale
 		and left.Y.Offset == right.Y.Offset
+end
+
+function Common.isFiniteNumber(value: any): boolean
+	return type(value) == "number" and value == value and math.abs(value) ~= math.huge
+end
+
+function Common.normalizeVisibilityMode(value: any): ("Auto" | "Always" | "Never")?
+	if value == true then
+		return "Always"
+	elseif value == false then
+		return "Never"
+	elseif value == "Auto" or value == "Always" or value == "Never" then
+		return value
+	end
+	return nil
+end
+
+function Common.applyOptionalColor(
+	instance: Instance,
+	propertyName: string,
+	customColor: Color3?,
+	defaultToken: string
+)
+	if customColor ~= nil then
+		Theme.unbindProperty(instance, propertyName)
+		;(instance :: any)[propertyName] = customColor
+	else
+		Theme.register(instance, { [propertyName] = defaultToken })
+	end
 end
 
 function Common.makeDraggable(
@@ -1052,7 +1087,7 @@ function Common.makeDraggable(
 	onDragEnd: ((position: UDim2) -> ())?
 )
 	dragHandle.InputBegan:Connect(function(input)
-		if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		if not Input.isPrimaryPointer(input.UserInputType) then
 			return
 		end
 		if canDrag and not canDrag() then
@@ -1070,7 +1105,7 @@ function Common.makeDraggable(
 				end
 				dragEnded = true
 				local endPosition = targetFrame.Position
-				if not positionsEqual(endPosition, startPosition) then
+				if not Common.positionsEqual(endPosition, startPosition) then
 					onDragEnd(endPosition)
 				end
 			end
@@ -1092,7 +1127,7 @@ function Common.makeDraggable(
 			if onDragged then
 				onDragged()
 			end
-		end, handleDragEnd)
+		end, handleDragEnd, input)
 	end)
 end
 

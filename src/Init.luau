@@ -2,12 +2,16 @@
 
 local Services = require("./Core/Services")
 local Registry = require("./Core/Registry")
+local Input = require("./Core/Input")
+local Layout = require("./Core/Layout")
 local Theme = require("./Core/Theme")
 local Overlay = require("./Core/Overlay")
 local Icons = require("./Core/Icons")
 local Common = require("./Components/Common")
 local Window = require("./Containers/Window")
 local Hud = require("./Containers/Hud")
+local MobileToggle = require("./Containers/MobileToggle")
+local ActionDock = require("./Containers/ActionDock")
 local Loader = require("./Containers/Loader")
 local SaveManager = require("./Addons/SaveManager")
 local ThemeManager = require("./Addons/ThemeManager")
@@ -21,6 +25,8 @@ local Library: any = {
 	ActiveWindow = nil :: any,
 	WatermarkFrame = nil :: Frame?,
 	KeybindFrame = nil :: Frame?,
+	MobileToggleFrame = nil :: Frame?,
+	ActionDockFrame = nil :: Frame?,
 	SaveManager = SaveManager,
 	ThemeManager = ThemeManager,
 }
@@ -57,8 +63,12 @@ local function ensureScreenGui(): ScreenGui
 	Overlay.init(screenGui)
 	if Registry.hudLayer then
 		Hud.init(Registry.hudLayer)
+		MobileToggle.init(Registry.hudLayer)
+		ActionDock.init(Registry.hudLayer)
 		Library.WatermarkFrame = Registry.watermarkFrame
 		Library.KeybindFrame = Registry.keybindFrame
+		Library.MobileToggleFrame = Registry.mobileToggleFrame
+		Library.ActionDockFrame = Registry.actionDockFrame
 	end
 	return screenGui
 end
@@ -99,6 +109,42 @@ function Library:CreateWindow(config: Types.WindowConfig?)
 		Overlay.setNotificationPosition(windowConfig.NotificationPosition)
 	end
 	local screenGui = ensureScreenGui()
+	if windowConfig.InputMode ~= nil then
+		Input.setMode(windowConfig.InputMode)
+	end
+	if windowConfig.LongPressDuration ~= nil then
+		Input.setLongPressDuration(windowConfig.LongPressDuration)
+	end
+	if windowConfig.TouchDragThreshold ~= nil then
+		Input.setTouchDragThreshold(windowConfig.TouchDragThreshold)
+	end
+	if windowConfig.Responsive ~= nil then
+		Layout.configure(windowConfig.Responsive)
+	end
+	if windowConfig.LayoutMode ~= nil then
+		Layout.setMode(windowConfig.LayoutMode)
+	end
+	if windowConfig.Density ~= nil then
+		Layout.setDensity(windowConfig.Density)
+	end
+	if windowConfig.MobileToggle ~= nil then
+		if type(windowConfig.MobileToggle) == "table" then
+			MobileToggle.configure(windowConfig.MobileToggle)
+		else
+			MobileToggle.setVisibility(windowConfig.MobileToggle)
+		end
+	else
+		MobileToggle.syncVisibility()
+	end
+	if windowConfig.ActionDock ~= nil then
+		if type(windowConfig.ActionDock) == "table" then
+			ActionDock.configure(windowConfig.ActionDock)
+		else
+			ActionDock.setVisibility(windowConfig.ActionDock)
+		end
+	else
+		ActionDock.syncVisibility()
+	end
 	local window = Window.new(self, screenGui, windowConfig)
 	self.ActiveWindow = window
 	Registry.mainWindow = window
@@ -163,6 +209,60 @@ end
 
 function Library:SetToggleKey(keyCode: Enum.KeyCode)
 	Registry.toggleKey = keyCode
+end
+
+function Library:SetInputMode(mode: Types.InputMode): boolean
+	return Input.setMode(mode)
+end
+
+function Library:GetInputMode(): Types.ResolvedInputMode
+	return Input.getMode()
+end
+
+function Library:GetInputModePreference(): Types.InputMode
+	return Input.getModePreference()
+end
+
+function Library:IsTouchInput(): boolean
+	return Input.isTouchMode()
+end
+
+function Library:OnInputModeChanged(callback: (mode: Types.ResolvedInputMode) -> ()): () -> ()
+	return Input.onModeChanged(callback)
+end
+
+function Library:SetLongPressDuration(seconds: number): boolean
+	return Input.setLongPressDuration(seconds)
+end
+
+function Library:SetTouchDragThreshold(pixels: number): boolean
+	return Input.setTouchDragThreshold(pixels)
+end
+
+function Library:SetLayoutMode(mode: Types.LayoutMode): boolean
+	return Layout.setMode(mode)
+end
+
+function Library:GetLayoutMode(): Types.ResolvedLayoutMode
+	return Layout.getMode()
+end
+
+function Library:SetDensity(mode: Types.DensityMode): boolean
+	return Layout.setDensity(mode)
+end
+
+function Library:GetDensity(): Types.ResolvedDensityMode
+	return Layout.getDensity()
+end
+
+function Library:SetResponsiveConfig(config: Types.ResponsiveConfig)
+	Layout.configure(config)
+end
+
+function Library:OnLayoutChanged(
+	callback: (layout: Types.ResolvedLayoutMode, density: Types.ResolvedDensityMode) -> ()
+): () -> ()
+	return Layout.onChanged(callback)
 end
 
 function Library:SetIconFolder(folderPath: string)
@@ -256,6 +356,70 @@ function Library:SetKeybindListConfig(config: Types.KeybindListConfig)
 	Hud.configureKeybindList(config)
 end
 
+function Library:SetMobileToggleConfig(config: Types.MobileToggleConfig)
+	ensureScreenGui()
+	MobileToggle.configure(config)
+end
+
+function Library:SetMobileToggleVisibility(modeOrVisible: boolean | Types.MobileToggleMode): boolean
+	ensureScreenGui()
+	return MobileToggle.setVisibility(modeOrVisible)
+end
+
+function Library:GetMobileToggleFrame(): Frame?
+	return Registry.mobileToggleFrame
+end
+
+function Library:SetActionDockConfig(config: Types.ActionDockConfig)
+	ensureScreenGui()
+	ActionDock.configure(config)
+end
+
+function Library:SetActionDockVisibility(modeOrVisible: boolean | Types.ActionDockMode): boolean
+	ensureScreenGui()
+	return ActionDock.setVisibility(modeOrVisible)
+end
+
+function Library:GetActionDockFrame(): Frame?
+	return Registry.actionDockFrame
+end
+
+function Library:GetPinnedActions(): { string }
+	return ActionDock.getPinnedIndexes()
+end
+
+function Library:SetActionDockLayout(layout: Types.ActionDockLayout): boolean
+	ensureScreenGui()
+	return ActionDock.setLayout(layout)
+end
+
+function Library:GetActionDockLayout(): Types.ActionDockLayout
+	return ActionDock.getLayout()
+end
+
+function Library:SetActionDockLocked(locked: boolean)
+	ensureScreenGui()
+	ActionDock.setLocked(locked)
+end
+
+function Library:IsActionDockLocked(): boolean
+	return ActionDock.isLocked()
+end
+
+function Library:SetActionButtonPosition(idx: string, position: UDim2): boolean
+	ensureScreenGui()
+	return ActionDock.setButtonPosition(idx, position)
+end
+
+function Library:GetActionButtonPositions(): { [string]: UDim2 }
+	return ActionDock.getButtonPositions()
+end
+
+function Library:ResetActionButtonPositions()
+	ensureScreenGui()
+	ActionDock.resetButtonPositions()
+end
+
 function Library:ClampFramePosition(
 	targetFrame: GuiObject,
 	position: UDim2,
@@ -332,6 +496,10 @@ function Library:Unload()
 		Registry.listeningKeyPicker.cancel()
 	end
 	Registry.endDrag(nil)
+	for inputObj, releaseFn in table.clone(Registry.activeTouchReleases) do
+		Registry.activeTouchReleases[inputObj] = nil
+		pcall(releaseFn)
+	end
 	Registry.onSearchShortcut = nil
 	Registry.searchShortcutKey = Enum.KeyCode.K
 	Registry.searchShortcutModifier = Enum.KeyCode.LeftControl
@@ -340,7 +508,11 @@ function Library:Unload()
 	Registry.colorClipboard = nil
 	Registry.viewportSize = nil
 	Services.reset()
+	Input.reset()
+	Layout.reset()
 	Hud.reset()
+	MobileToggle.reset()
+	ActionDock.reset()
 	Registry.disconnectAllSignals()
 
 	if Registry.screenGui then
@@ -360,10 +532,14 @@ function Library:Unload()
 	Registry.toastLayer = nil
 	Registry.watermarkFrame = nil
 	Registry.keybindFrame = nil
+	Registry.mobileToggleFrame = nil
+	Registry.actionDockFrame = nil
 	Registry.mainWindow = nil
 	self.ActiveWindow = nil
 	self.WatermarkFrame = nil
 	self.KeybindFrame = nil
+	self.MobileToggleFrame = nil
+	self.ActionDockFrame = nil
 	Registry.isPlayerWatcherBound = false
 	Registry.isTeamWatcherBound = false
 	Registry.activeToastHead = 1

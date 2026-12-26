@@ -39,6 +39,77 @@ export type ThemeTokens = {
 	StatusDanger: Color3,
 }
 
+export type InputMode = "Auto" | "Desktop" | "Touch"
+export type ResolvedInputMode = "Desktop" | "Touch"
+export type LayoutMode = "Auto" | "Desktop" | "Compact" | "Mobile"
+export type ResolvedLayoutMode = "Desktop" | "Compact" | "Mobile"
+export type DensityMode = "Auto" | "Compact" | "Touch"
+export type ResolvedDensityMode = "Compact" | "Touch"
+export type MobileToggleMode = "Auto" | "Always" | "Never"
+export type ActionDockMode = "Auto" | "Always" | "Never"
+export type ActionDockOrientation = "Horizontal" | "Vertical"
+export type ActionDockLayout = "Dock" | "Floating"
+
+export type ActionDockConfig = {
+	Enabled: (boolean | ActionDockMode)?,
+	Layout: ActionDockLayout?,
+	Locked: boolean?,
+	Orientation: ActionDockOrientation?,
+	Position: UDim2?,
+	ButtonPositions: { [string]: UDim2 }?,
+	Draggable: boolean?,
+	ShowMode: boolean?,
+	Lowercase: boolean?,
+	ButtonHeight: number?,
+	MinButtonWidth: number?,
+	Spacing: number?,
+	TextSize: number?,
+	FontRole: FontRole?,
+	AccentColor: Color3?,
+	OnPositionChanged: ((position: UDim2) -> ())?,
+	OnButtonPositionChanged: ((idx: string, position: UDim2) -> ())?,
+}
+
+export type DensityMetrics = {
+	rowMinHeight: number,
+	boxMinHeight: number,
+	sliderCompactHeight: number,
+	sliderFullHeight: number,
+	dropdownOptionMinHeight: number,
+	scrollBarThickness: number,
+	columnGap: number,
+}
+
+export type ResponsiveConfig = {
+	LayoutMode: LayoutMode?,
+	Density: DensityMode?,
+	SingleColumnBreakpoint: number?,
+	CompactSidebarWidth: number?,
+	HideSidebarLabelsOnMobile: boolean?,
+	SafeAreaPadding: boolean?,
+}
+
+export type MobileToggleConfig = {
+	Enabled: (boolean | MobileToggleMode)?,
+	Text: string?,
+	Icon: string?,
+	IconColor: Color3?,
+	ShowDot: boolean?,
+	DotColor: Color3?,
+	AccentColor: Color3?,
+	Position: UDim2?,
+	Size: Vector2?,
+	CornerRadius: number?,
+	Draggable: boolean?,
+	SnapToEdge: boolean?,
+	HideWhenOpen: boolean?,
+	Lowercase: boolean?,
+	TextSize: number?,
+	FontRole: FontRole?,
+	OnPositionChanged: ((position: UDim2) -> ())?,
+	OnToggle: ((isOpen: boolean) -> ())?,
+}
+
 export type NotificationPosition = "TopLeft" | "TopRight" | "BottomLeft" | "BottomRight"
 
 export type SearchConfig = {
@@ -88,7 +159,17 @@ export type WindowConfig = {
 	TextScale: number?,
 	TextSizes: TextSizeConfig?,
 	FlipAnimation: boolean?,
-	CustomCursor: boolean?,
+	CustomCursor: (boolean | "Auto")?,
+	InputMode: InputMode?,
+	LongPressDuration: number?,
+	TouchDragThreshold: number?,
+	MobileToggle: (boolean | MobileToggleMode | MobileToggleConfig)?,
+	ShowMinimizeButton: (boolean | "Auto")?,
+	ShowCloseButton: (boolean | "Auto")?,
+	ActionDock: (boolean | ActionDockMode | ActionDockConfig)?,
+	LayoutMode: LayoutMode?,
+	Density: DensityMode?,
+	Responsive: ResponsiveConfig?,
 	MaxNotifications: number?,
 	NotificationPosition: NotificationPosition?,
 }
@@ -206,6 +287,7 @@ export type KeyPickerConfig = {
 	Mode: ("Always" | "Toggle" | "Hold" | "Keypress")?,
 	Modes: { string }?,
 	SyncToggleState: boolean?,
+	PinToMobile: boolean?,
 	NoUI: boolean?,
 	Tooltip: string?,
 	Ignore: boolean?,
@@ -309,6 +391,7 @@ export type ConfigEntry = {
 	transparency: number?,
 	key: string?,
 	mode: string?,
+	pinned: boolean?,
 }
 
 export type ConfigPayload = {

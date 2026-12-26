@@ -1,6 +1,7 @@
 --!strict
 
 local Registry = require("../Core/Registry")
+local Input = require("../Core/Input")
 local Theme = require("../Core/Theme")
 local Overlay = require("../Core/Overlay")
 local Icons = require("../Core/Icons")
@@ -170,7 +171,7 @@ function Tab.new(
 		ZIndex = Registry.zLayers.Base,
 		Parent = columns,
 	}) :: Frame
-	Common.addListLayout(leftColumn, 10)
+	local leftColumnLayout = Common.addListLayout(leftColumn, 10)
 
 	local rightColumn = Theme.create("Frame", {
 		Name = "RightColumn",
@@ -183,12 +184,45 @@ function Tab.new(
 		ZIndex = Registry.zLayers.Base,
 		Parent = columns,
 	}) :: Frame
-	Common.addListLayout(rightColumn, 10)
+	local rightColumnLayout = Common.addListLayout(rightColumn, 10)
 
 	local leftOrder = 0
 	local rightOrder = 0
+	local isSingleColumn = false
+	local isCompactNav = false
+	local columnGap = 10
+	local stackLayout: UIListLayout? = nil
 
 	local function updateColumnLayout()
+		local shouldStack = isSingleColumn and leftOrder > 0 and rightOrder > 0
+		if shouldStack then
+			if stackLayout == nil then
+				stackLayout = Theme.create("UIListLayout", {
+					SortOrder = Enum.SortOrder.LayoutOrder,
+					FillDirection = Enum.FillDirection.Vertical,
+					Padding = UDim.new(0, columnGap),
+				}) :: UIListLayout
+			end
+			;(stackLayout :: UIListLayout).Parent = columns
+
+			leftColumn.Visible = true
+			leftColumn.LayoutOrder = 1
+			leftColumn.AnchorPoint = Vector2.new(0, 0)
+			leftColumn.Position = UDim2.fromOffset(1, 0)
+			leftColumn.Size = UDim2.new(1, -2, 0, 0)
+
+			rightColumn.Visible = true
+			rightColumn.LayoutOrder = 2
+			rightColumn.AnchorPoint = Vector2.new(0, 0)
+			rightColumn.Position = UDim2.fromOffset(1, 0)
+			rightColumn.Size = UDim2.new(1, -2, 0, 0)
+			return
+		end
+
+		if stackLayout ~= nil and stackLayout.Parent ~= nil then
+			stackLayout.Parent = nil
+		end
+
 		if leftOrder > 0 and rightOrder == 0 then
 			leftColumn.Visible = true
 			leftColumn.AnchorPoint = Vector2.new(0, 0)
@@ -239,10 +273,56 @@ function Tab.new(
 
 	function tabObject:SetTileMetrics(tileHeight: number, iconSize: number)
 		navButton.Size = UDim2.new(1, 0, 0, tileHeight)
-		local effectiveIconSize = if displayTabName == "" then (iconSize + 4) else iconSize
+		local effectiveIconSize = if isCompactNav or displayTabName == "" then (iconSize + 2) else iconSize
 		iconImage.Size = UDim2.fromOffset(effectiveIconSize, effectiveIconSize)
 		glyphLabel.Size = UDim2.fromOffset(effectiveIconSize, effectiveIconSize)
 	end
+
+	function tabObject:SetSingleColumn(enabled: boolean)
+		local nextSingle = enabled == true
+		if isSingleColumn == nextSingle then
+			return
+		end
+		isSingleColumn = nextSingle
+		updateColumnLayout()
+	end
+
+	function tabObject:IsSingleColumn(): boolean
+		return isSingleColumn
+	end
+
+	function tabObject:SetCompactNav(compact: boolean)
+		local nextCompact = compact == true
+		if isCompactNav == nextCompact then
+			return
+		end
+		isCompactNav = nextCompact
+		navTitle.Visible = (not isCompactNav) and (displayTabName ~= "")
+	end
+
+	function tabObject:SetScrollBarThickness(thickness: number)
+		page.ScrollBarThickness = thickness
+	end
+
+	function tabObject:SetColumnGap(gapPixels: number)
+		if columnGap == gapPixels then
+			return
+		end
+		columnGap = gapPixels
+		local pad = UDim.new(0, gapPixels)
+		leftColumnLayout.Padding = pad
+		rightColumnLayout.Padding = pad
+		if stackLayout ~= nil then
+			stackLayout.Padding = pad
+		end
+	end
+
+	table.insert(Registry.unloadCallbacks, function()
+		if stackLayout ~= nil then
+			stackLayout:Destroy()
+			stackLayout = nil
+		end
+	end)
 
 	function tabObject:SetActive(active: boolean)
 		tabObject.IsActive = active
@@ -333,6 +413,9 @@ function Tab.new(
 	end
 
 	navButton.MouseEnter:Connect(function()
+		if not Input.hasHoverPointer() then
+			return
+		end
 		if not tabObject.IsActive then
 			navButton.BackgroundTransparency = 0.35
 			Theme.register(navButton, { BackgroundColor3 = "BgHover" })

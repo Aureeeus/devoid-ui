@@ -2,12 +2,16 @@
 
 local Services = require("../Core/Services")
 local Registry = require("../Core/Registry")
+local Input = require("../Core/Input")
+local Layout = require("../Core/Layout")
 local Theme = require("../Core/Theme")
 local Overlay = require("../Core/Overlay")
 local Icons = require("../Core/Icons")
 local BuiltinBrand = require("../Core/BuiltinBrand")
 local Common = require("../Components/Common")
 local Hud = require("./Hud")
+local MobileToggle = require("./MobileToggle")
+local ActionDock = require("./ActionDock")
 local Tab = require("./Tab")
 local FlipTransition = require("./Window/FlipTransition")
 local CustomCursor = require("./Window/CustomCursor")
@@ -112,6 +116,7 @@ local function buildSidebar(
 	}) :: Frame
 
 	return {
+		sidebar = sidebar,
 		brandHeader = brandHeader,
 		watermarkImage = watermarkImage,
 		sidebarScroll = sidebarScroll,
@@ -337,6 +342,97 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 	}, "Mono") :: TextLabel
 	Common.addStroke(shortcutBadge, "BorderSubtle", 1)
 
+	local minimizeButton = Theme.create("TextButton", {
+		Name = "MinimizeWindowButton",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(44, 44),
+		BackgroundTransparency = 1,
+		AutoButtonColor = false,
+		Active = true,
+		Text = "",
+		Visible = false,
+		ZIndex = Registry.zLayers.StickyHeader + 2,
+		Parent = topHeader,
+	}) :: TextButton
+
+	local minimizeVisual = Theme.create("Frame", {
+		Name = "MinimizeVisual",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -14, 0.5, 0),
+		Size = UDim2.fromOffset(26, 26),
+		ZIndex = Registry.zLayers.StickyHeader + 2,
+		Parent = minimizeButton,
+	}, {
+		BackgroundColor3 = "BgSurface",
+	}) :: Frame
+	local minimizeStroke = Common.addStroke(minimizeVisual, "BorderSubtle", 1)
+	Theme.registerSurface(minimizeVisual, { BackgroundTransparency = "SurfaceTransparency" })
+
+	local minimizeBar = Theme.create("Frame", {
+		Name = "MinimizeBar",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		-- Optical downward nudge (+3px) inside 26x26 reads as "minimize down" rather than a minus sign.
+		Position = UDim2.new(0.5, 0, 0.5, 3),
+		Size = UDim2.fromOffset(10, 2),
+		BorderSizePixel = 0,
+		ZIndex = Registry.zLayers.StickyHeader + 3,
+		Parent = minimizeVisual,
+	}, {
+		BackgroundColor3 = "TextSecondary",
+	}) :: Frame
+
+	local isMinimizeHovered = false
+	local isMinimizePressed = false
+
+	local function syncMinimizeVisual()
+		if isMinimizePressed then
+			Theme.register(minimizeVisual, { BackgroundColor3 = "BgHover" })
+			Theme.register(minimizeStroke, { Color = "AccentPrimary" })
+			Theme.register(minimizeBar, { BackgroundColor3 = "AccentPrimary" })
+		elseif isMinimizeHovered then
+			Theme.register(minimizeVisual, { BackgroundColor3 = "BgHover" })
+			Theme.register(minimizeStroke, { Color = "AccentPrimary" })
+			Theme.register(minimizeBar, { BackgroundColor3 = "TextPrimary" })
+		else
+			Theme.register(minimizeVisual, { BackgroundColor3 = "BgSurface" })
+			Theme.register(minimizeStroke, { Color = "BorderSubtle" })
+			Theme.register(minimizeBar, { BackgroundColor3 = "TextSecondary" })
+		end
+	end
+
+	local function resetMinimizeVisual()
+		isMinimizeHovered = false
+		isMinimizePressed = false
+		syncMinimizeVisual()
+	end
+
+	Registry.trackSignal(minimizeButton.MouseEnter:Connect(function()
+		if not Input.hasHoverPointer() then
+			return
+		end
+		isMinimizeHovered = true
+		syncMinimizeVisual()
+	end))
+	Registry.trackSignal(minimizeButton.MouseLeave:Connect(function()
+		isMinimizeHovered = false
+		isMinimizePressed = false
+		syncMinimizeVisual()
+	end))
+	Registry.trackSignal(minimizeButton.InputBegan:Connect(function(input)
+		if Input.isPrimaryPointer(input.UserInputType) then
+			isMinimizePressed = true
+			syncMinimizeVisual()
+		end
+	end))
+	Registry.trackSignal(minimizeButton.InputEnded:Connect(function(input)
+		if Input.isPrimaryPointer(input.UserInputType) then
+			isMinimizePressed = false
+			syncMinimizeVisual()
+		end
+	end))
+	Overlay.bindTooltip(minimizeButton, "Minimize window")
+
 	return {
 		topHeader = topHeader,
 		headerMeta = headerMeta,
@@ -353,6 +449,10 @@ local function buildTopHeader(contentArea: Frame, config: Types.WindowConfig)
 		searchBox = searchBox,
 		clearButton = clearButton,
 		shortcutBadge = shortcutBadge,
+		minimizeButton = minimizeButton,
+		minimizeVisual = minimizeVisual,
+		minimizeBar = minimizeBar,
+		resetMinimizeVisual = resetMinimizeVisual,
 		searchStroke = searchStroke,
 		searchLensStroke = searchLensStroke,
 	}
@@ -375,7 +475,12 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		defaultSize = rawSize :: Vector2
 	end
 	local minWindowSize = config.MinSize or Vector2.new(math.min(540, math.max(320, defaultSize.X)), math.min(380, math.max(240, defaultSize.Y)))
-	local sidebarWidth = config.SidebarWidth or 86
+	local hasExplicitSidebarWidth = config.SidebarWidth ~= nil
+	local baseSidebarWidth = config.SidebarWidth or 86
+	Layout.updateViewport(initialViewport)
+	local activeSidebarWidth = if not hasExplicitSidebarWidth and Layout.getMode() == "Mobile"
+		then Registry.compactSidebarWidth
+		else baseSidebarWidth
 	local autoScaleEnabled = config.AutoScale ~= false
 	local manualScaleOverride: number? = if type(config.Scale) == "number" and config.Scale == config.Scale
 		then math.clamp(config.Scale, 0.75, 1.75)
@@ -386,9 +491,19 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 			return manualScaleOverride
 		end
 		if autoScaleEnabled and viewport ~= nil then
+			if Input.isTouchMode() then
+				return if viewport.X < 360 then 0.9 else 1
+			end
 			return Common.computeResponsiveScale(viewport)
 		end
 		return 1
+	end
+
+	local function getMobileTopSafeInset(): number
+		if Layout.getMode() == "Mobile" and Input.isTouchMode() then
+			return Layout.getTopSafeInset()
+		end
+		return 0
 	end
 
 	local function computeClampedWindowDimensions(
@@ -402,8 +517,9 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		if viewport == nil or viewport.X <= 0 or viewport.Y <= 0 then
 			return Vector2.new(math.max(minWindowSize.X, roundedWidth), math.max(minWindowSize.Y, roundedHeight))
 		end
+		local topSafeInset = getMobileTopSafeInset()
 		local maxLogicalWidth = math.max(240, math.floor((viewport.X - 16) / scale))
-		local maxLogicalHeight = math.max(200, math.floor((viewport.Y - 16) / scale))
+		local maxLogicalHeight = math.max(200, math.floor((viewport.Y - topSafeInset - 16) / scale))
 		local effectiveMinWidth = math.min(minWindowSize.X, maxLogicalWidth)
 		local effectiveMinHeight = math.min(minWindowSize.Y, maxLogicalHeight)
 		return Vector2.new(
@@ -412,7 +528,18 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		)
 	end
 
-	local function computeCenteredPosition(size: Vector2, scale: number): UDim2
+	local function computeCenteredPosition(size: Vector2, scale: number, viewport: Vector2?): UDim2
+		local topSafeInset = getMobileTopSafeInset()
+		if topSafeInset > 0 and viewport ~= nil and viewport.Y > 0 then
+			local renderedH = math.round(size.Y * scale)
+			local safeY = topSafeInset + math.max(8, math.floor((viewport.Y - topSafeInset - renderedH) * 0.5))
+			return UDim2.new(
+				0.5,
+				-math.round((size.X * scale) * 0.5),
+				0,
+				safeY
+			)
+		end
 		return UDim2.new(
 			0.5,
 			-math.round((size.X * scale) * 0.5),
@@ -439,7 +566,7 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	local initialPos = config.Position
 	if initialPos == nil then
 		if config.Center ~= false then
-			initialPos = computeCenteredPosition(currentWindowSize, activeBaseScale)
+			initialPos = computeCenteredPosition(currentWindowSize, activeBaseScale, initialViewport)
 		else
 			initialPos = UDim2.fromOffset(80, 80)
 		end
@@ -481,21 +608,23 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		Parent = mainFrame,
 	}) :: UIScale
 	if initialViewport ~= nil then
+		local topSafeInset = getMobileTopSafeInset()
 		mainFrame.Position = Common.clampFramePosition(
 			mainFrame,
 			initialPos,
 			Vector2.new(currentWindowSize.X * activeBaseScale, currentWindowSize.Y * activeBaseScale),
 			initialViewport,
-			8
+			8,
+			if topSafeInset > 0 then (topSafeInset + 8) else nil
 		)
 	end
 
-	local sidebarParts = buildSidebar(mainFrame, sidebarWidth)
+	local sidebarParts = buildSidebar(mainFrame, activeSidebarWidth)
 
 	local contentArea = Theme.create("Frame", {
 		Name = "ContentArea",
-		Position = UDim2.fromOffset(sidebarWidth, 0),
-		Size = UDim2.new(1, -sidebarWidth, 1, 0),
+		Position = UDim2.fromOffset(activeSidebarWidth, 0),
+		Size = UDim2.new(1, -activeSidebarWidth, 1, 0),
 		BackgroundTransparency = 1,
 		ZIndex = Registry.zLayers.Base,
 		Parent = mainFrame,
@@ -560,6 +689,12 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	local lastPillHeight = -1
 	local lastLeftClearance = -1
 	local userShowPresetPill = config.ShowPresetPill ~= false
+	local rawMinimizeMode = if config.ShowMinimizeButton ~= nil then config.ShowMinimizeButton else config.ShowCloseButton
+	local minimizeButtonMode: "Auto" | "Always" | "Never" = Common.normalizeVisibilityMode(rawMinimizeMode) or "Auto"
+
+	local function shouldShowMinimizeButton(): boolean
+		return minimizeButtonMode == "Always" or (minimizeButtonMode == "Auto" and Input.isTouchMode())
+	end
 
 	local searchState = {
 		visible = config.ShowSearch ~= false,
@@ -584,6 +719,10 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	end
 
 	local function syncChromeMetrics()
+		local showMinimizeNow = shouldShowMinimizeButton()
+		headerParts.minimizeButton.Visible = showMinimizeNow
+		local rightEdgeOffset = if showMinimizeNow then 48 else 14
+
 		local metaHeight = Common.computeLineHeight(
 			math.max(headerParts.breadcrumbLabel.TextSize, headerParts.subtitleLabel.TextSize),
 			2,
@@ -605,15 +744,15 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		local footerHeight = Common.computeLineHeight(footerLabel.TextSize, 12, 22)
 		local isFooterVisible = footerBar.Visible
 
-		local contentWidth = math.max(120, currentWindowSize.X - sidebarWidth)
-		local minTitleWidth = 120
-		local minSearchWidth = 96
+		local contentWidth = math.max(120, currentWindowSize.X - activeSidebarWidth)
+		local minTitleWidth = if contentWidth < 340 then 76 else 120
+		local minSearchWidth = if contentWidth < 340 then 68 else 96
 		local pillWidth = resolvePillWidth()
 		local effectiveSearchWidth = searchState.width
 		local showPillNow = userShowPresetPill
 
 		if searchState.visible then
-			local rightBudget = contentWidth - 14 - minTitleWidth
+			local rightBudget = contentWidth - rightEdgeOffset - minTitleWidth
 			local fullNeeded = searchState.width + (if userShowPresetPill then (pillWidth + 18) else 8)
 			if fullNeeded > rightBudget then
 				if userShowPresetPill and (minSearchWidth + pillWidth + 18 <= rightBudget) then
@@ -625,18 +764,19 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 				end
 			end
 		else
-			showPillNow = userShowPresetPill and (pillWidth + 24 <= contentWidth - minTitleWidth)
+			showPillNow = userShowPresetPill and (pillWidth + rightEdgeOffset + 10 <= contentWidth - minTitleWidth)
 		end
 
 		headerParts.searchWrap.Visible = searchState.visible
+		headerParts.searchWrap.Position = UDim2.new(1, -rightEdgeOffset, 0.5, 0)
 		headerParts.searchWrap.Size = UDim2.fromOffset(effectiveSearchWidth, resolvedSearchHeight)
 		headerParts.configStatusPill.Visible = showPillNow
 
-		local pillRightOffset = if searchState.visible then (14 + effectiveSearchWidth + 8) else 14
+		local pillRightOffset = if searchState.visible then (rightEdgeOffset + effectiveSearchWidth + 8) else rightEdgeOffset
 		headerParts.configStatusPill.Position = UDim2.new(1, -pillRightOffset, 0.5, 0)
 
 		local activePillWidth = if showPillNow then pillWidth else 0
-		local computedLeftClearance = 14
+		local computedLeftClearance = rightEdgeOffset
 			+ (if searchState.visible then (effectiveSearchWidth + 8) else 0)
 			+ (if showPillNow then (activePillWidth + 10) else 0)
 		local leftClearance = math.min(computedLeftClearance, math.max(14, contentWidth - 80))
@@ -680,6 +820,11 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	local activeTab: any = nil
 	local currentTileHeight = 58
 	local visibilityNonce = 0
+	local isSingleColumnActive = false
+	local isCompactNavActive = false
+	local initialMetrics = Layout.getDensityMetrics()
+	local activeScrollBarThickness = initialMetrics.scrollBarThickness
+	local activeColumnGap = initialMetrics.columnGap
 
 	local windowObject: any = {
 		MainFrame = mainFrame,
@@ -758,6 +903,48 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		end
 		syncSlidingRail(true)
 	end
+
+	local function syncTabResponsiveState()
+		local isMobileLayout = Layout.getMode() == "Mobile"
+		local nextCompactNav = isMobileLayout and Registry.hideSidebarLabelsOnMobile
+		local contentWidth = math.max(120, currentWindowSize.X - activeSidebarWidth)
+		local nextSingleColumn = Registry.singleColumnBreakpoint > 0 and contentWidth < Registry.singleColumnBreakpoint
+		local densityMetrics = Layout.getDensityMetrics()
+		local nextScrollThickness = densityMetrics.scrollBarThickness
+		local nextColumnGap = densityMetrics.columnGap
+
+		isCompactNavActive = nextCompactNav
+		isSingleColumnActive = nextSingleColumn
+		activeScrollBarThickness = nextScrollThickness
+		activeColumnGap = nextColumnGap
+
+		for _, tabObject in tabs do
+			tabObject:SetCompactNav(nextCompactNav)
+			tabObject:SetSingleColumn(nextSingleColumn)
+			tabObject:SetScrollBarThickness(nextScrollThickness)
+			tabObject:SetColumnGap(nextColumnGap)
+		end
+	end
+
+	local function syncResponsiveSidebarAndTabs()
+		local isMobileLayout = Layout.getMode() == "Mobile"
+		local nextSidebarWidth = if not hasExplicitSidebarWidth and isMobileLayout
+			then Registry.compactSidebarWidth
+			else baseSidebarWidth
+		local sidebarChanged = nextSidebarWidth ~= activeSidebarWidth
+		if sidebarChanged then
+			activeSidebarWidth = nextSidebarWidth
+			sidebarParts.sidebar.Size = UDim2.new(0, activeSidebarWidth, 1, 0)
+			contentArea.Position = UDim2.fromOffset(activeSidebarWidth, 0)
+			contentArea.Size = UDim2.new(1, -activeSidebarWidth, 1, 0)
+		end
+		syncTabResponsiveState()
+		if sidebarChanged then
+			reflowSidebarTabs(true)
+			syncChromeMetrics()
+		end
+	end
+	syncResponsiveSidebarAndTabs()
 
 	local function selectTab(targetTab: any)
 		if activeTab == targetTab then
@@ -893,7 +1080,7 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		clearButton.Visible = showClear
 
 		local badgeText = formatShortcutBadgeText()
-		local showBadge = searchState.showShortcutBadge and not isSearchFocused and not hasQuery and badgeText ~= ""
+		local showBadge = searchState.showShortcutBadge and Input.hasHoverPointer() and not isSearchFocused and not hasQuery and badgeText ~= ""
 		shortcutBadge.Text = badgeText
 		local badgeHeight = Common.computeLineHeight(shortcutBadge.TextSize, 7, 16)
 		local badgeWidth = if showBadge
@@ -912,6 +1099,9 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	Theme.registerTextLayoutCallback(headerParts.searchWrap, syncSearchControls)
 
 	clearButton.MouseEnter:Connect(function()
+		if not Input.hasHoverPointer() then
+			return
+		end
 		Theme.register(clearButton, { TextColor3 = "AccentPrimary" })
 	end)
 	clearButton.MouseLeave:Connect(function()
@@ -1167,36 +1357,63 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		if sizeChanged then
 			currentWindowSize = clampedSize
 			mainFrame.Size = UDim2.fromOffset(clampedSize.X, clampedSize.Y)
+			syncTabResponsiveState()
 			reflowSidebarTabs(false)
 			syncChromeMetrics()
 		end
 		if viewport ~= nil then
 			local renderedSize = getRenderedWindowSize()
+			local topSafeInset = getMobileTopSafeInset()
 			local candidatePos = if config.Center ~= false and not hasCustomPosition and not hasUserDragged
-				then computeCenteredPosition(currentWindowSize, activeBaseScale)
+				then computeCenteredPosition(currentWindowSize, activeBaseScale, viewport)
 				else mainFrame.Position
-			mainFrame.Position = Common.clampFramePosition(mainFrame, candidatePos, renderedSize, viewport, 8)
+			mainFrame.Position = Common.clampFramePosition(
+				mainFrame,
+				candidatePos,
+				renderedSize,
+				viewport,
+				8,
+				if topSafeInset > 0 then (topSafeInset + 8) else nil
+			)
 		end
 	end
 
+	local isSyncingViewport = false
 	local function syncViewportLayout(closePopovers: boolean?)
+		if isSyncingViewport then
+			return
+		end
+		isSyncingViewport = true
 		Registry.viewportSize = nil
 		local viewport = Common.getViewportSize(screenGui)
 		Registry.viewportSize = viewport
+		Layout.updateViewport(viewport)
 		local nextScale = resolveBaseScale(viewport)
 		if nextScale ~= activeBaseScale then
 			activeBaseScale = nextScale
 			windowScale.Scale = activeBaseScale
 		end
+		syncResponsiveSidebarAndTabs()
 		applyWindowDimensions(desiredWindowSize.X, desiredWindowSize.Y, false)
 		Hud.clampToViewport()
+		MobileToggle.clampToViewport()
+		ActionDock.clampToViewport()
 		if closePopovers then
 			Overlay.closeActivePopover()
 		end
+		isSyncingViewport = false
 	end
 
 	Registry.trackSignal(screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 		syncViewportLayout(true)
+	end))
+	table.insert(Registry.unloadCallbacks, Input.onModeChanged(function()
+		syncSearchControls()
+		syncChromeMetrics()
+		syncViewportLayout(false)
+	end))
+	table.insert(Registry.unloadCallbacks, Layout.onChanged(function()
+		syncViewportLayout(false)
 	end))
 
 	function windowObject:SetSize(newSize: Vector2)
@@ -1240,13 +1457,16 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		}) :: Frame
 
 		resizeGrip.MouseEnter:Connect(function()
+			if not Input.hasHoverPointer() then
+				return
+			end
 			Overlay.tweenTheme(gripCornerDot, { BackgroundColor3 = "AccentPrimary" }, 0.10)
 		end)
 		resizeGrip.MouseLeave:Connect(function()
 			Overlay.tweenTheme(gripCornerDot, { BackgroundColor3 = "TextMuted" }, 0.10)
 		end)
 		resizeGrip.InputBegan:Connect(function(input)
-			if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+			if not Input.isPrimaryPointer(input.UserInputType) then
 				return
 			end
 			Overlay.closeActivePopover()
@@ -1260,7 +1480,7 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 					startHeight + (pointerY - dragStartY) / activeBaseScale,
 					true
 				)
-			end)
+			end, nil, input)
 		end)
 	end
 
@@ -1278,11 +1498,23 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 			handleTabVisibilityChanged
 		)
 		table.insert(tabs, newTab)
+		newTab:SetCompactNav(isCompactNavActive)
+		newTab:SetSingleColumn(isSingleColumnActive)
+		newTab:SetScrollBarThickness(activeScrollBarThickness)
+		newTab:SetColumnGap(activeColumnGap)
 		reflowSidebarTabs(true)
 		if #tabs == 1 then
 			selectTab(newTab)
 		end
 		return newTab
+	end
+
+	function windowObject:IsSingleColumn(): boolean
+		return isSingleColumnActive
+	end
+
+	function windowObject:GetSidebarWidth(): number
+		return activeSidebarWidth
 	end
 
 	function windowObject:AddSection(sectionName: string)
@@ -1348,7 +1580,7 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	local flipTransition = FlipTransition.new(
 		screenGui,
 		mainFrame,
-		sidebarWidth,
+		activeSidebarWidth,
 		windowObject.IsOpen,
 		config.FlipAnimation ~= false,
 		function()
@@ -1369,15 +1601,26 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		end)
 	end
 
-	local customCursor = CustomCursor.new(screenGui, config.CustomCursor ~= false)
+	local customCursorEnabled: boolean | "Auto" = if config.CustomCursor ~= nil then config.CustomCursor else true
+	local customCursor = CustomCursor.new(screenGui, customCursorEnabled)
 
-	function windowObject:SetCustomCursor(enabled: boolean)
+	function windowObject:SetCustomCursor(enabled: boolean | "Auto")
 		customCursor.setEnabled(enabled, windowObject.IsOpen)
 	end
 
 	local function isVisibilityNonceCurrent(nonce: number): boolean
 		return visibilityNonce == nonce
 	end
+
+	function windowObject:SetMinimizeButtonMode(mode: boolean | "Auto")
+		local normalized = Common.normalizeVisibilityMode(mode)
+		if normalized == nil then
+			return
+		end
+		minimizeButtonMode = normalized
+		syncChromeMetrics()
+	end
+	windowObject.SetCloseButtonMode = windowObject.SetMinimizeButtonMode
 
 	function windowObject:SetVisible(visible: boolean)
 		local nextOpen = visible == true
@@ -1386,6 +1629,7 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		local activeNonce = visibilityNonce
 		flipTransition.cancel()
 		Hud.syncKeybindVisibility()
+		MobileToggle.syncWindowState(nextOpen)
 		syncBlurEffect()
 		customCursor.sync(nextOpen)
 
@@ -1444,8 +1688,15 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		end
 	end
 
+	Registry.trackSignal(headerParts.minimizeButton.MouseButton1Click:Connect(function()
+		headerParts.resetMinimizeVisual()
+		windowObject:SetVisible(false)
+	end))
+
 	if windowObject.IsOpen then
 		windowObject:SetVisible(true)
+	else
+		MobileToggle.syncWindowState(false)
 	end
 
 	return windowObject

@@ -139,15 +139,6 @@ local function syncEmptyLabelHeight()
 	end
 end
 
-local function applyOptionalColor(instance: Instance, propertyName: string, customColor: Color3?, defaultToken: string)
-	if customColor ~= nil then
-		Theme.unbindProperty(instance, propertyName)
-		;(instance :: any)[propertyName] = customColor
-	else
-		Theme.register(instance, { [propertyName] = defaultToken })
-	end
-end
-
 local function formatKeybindTitle(rawTitle: string): string
 	return if Hud._keybindLowercase then string.lower(rawTitle) else rawTitle
 end
@@ -396,8 +387,8 @@ local function applyRowActiveColors(entry: any)
 	local isActive = entry.active == true
 	local customColor = Hud._keybindAccentColor
 	if isActive then
-		applyOptionalColor(entry.nameLabel, "TextColor3", customColor, "AccentPrimary")
-		applyOptionalColor(entry.keycapLabel, "TextColor3", customColor, "AccentPrimary")
+		Common.applyOptionalColor(entry.nameLabel, "TextColor3", customColor, "AccentPrimary")
+		Common.applyOptionalColor(entry.keycapLabel, "TextColor3", customColor, "AccentPrimary")
 		Theme.register(entry.modeLabel, { TextColor3 = "TextSecondary" })
 	else
 		Theme.register(entry.nameLabel, { TextColor3 = "TextMuted" })
@@ -409,7 +400,7 @@ end
 local function applyKeybindAccentColor()
 	local customColor = Hud._keybindAccentColor
 	if Hud._keybindHeaderRule then
-		applyOptionalColor(Hud._keybindHeaderRule, "BackgroundColor3", customColor, "AccentPrimary")
+		Common.applyOptionalColor(Hud._keybindHeaderRule, "BackgroundColor3", customColor, "AccentPrimary")
 	end
 	for _, entry in Registry.keybindHudEntries do
 		applyRowActiveColors(entry)
@@ -765,7 +756,7 @@ function Hud.configureWatermark(config: Types.WatermarkConfig)
 			})
 		end
 		if config.AccentColor ~= nil then
-			applyOptionalColor(Hud._watermarkSpecular, "BorderColor3", config.AccentColor, "AccentPrimary")
+			Common.applyOptionalColor(Hud._watermarkSpecular, "BorderColor3", config.AccentColor, "AccentPrimary")
 		end
 	end
 	if Hud._watermarkDot then
@@ -773,12 +764,12 @@ function Hud.configureWatermark(config: Types.WatermarkConfig)
 			Hud._watermarkDot.Visible = config.ShowDot == true
 		end
 		if config.DotColor ~= nil then
-			applyOptionalColor(Hud._watermarkDot, "BackgroundColor3", config.DotColor, "AccentPrimary")
+			Common.applyOptionalColor(Hud._watermarkDot, "BackgroundColor3", config.DotColor, "AccentPrimary")
 		end
 	end
 	if Hud._watermarkIcon then
 		if config.IconColor ~= nil then
-			applyOptionalColor(Hud._watermarkIcon, "ImageColor3", config.IconColor, "AccentPrimary")
+			Common.applyOptionalColor(Hud._watermarkIcon, "ImageColor3", config.IconColor, "AccentPrimary")
 		end
 		if config.Icon ~= nil then
 			if config.Icon == "" then

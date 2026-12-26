@@ -621,6 +621,10 @@ function Theme.refreshTextSizes(dirtyRoles: { [string]: boolean }?)
 	notifyTextLayoutCallbacks()
 end
 
+function Theme.notifyTextLayoutCallbacks()
+	notifyTextLayoutCallbacks()
+end
+
 function Theme.setTextScale(scale: number): boolean
 	if type(scale) ~= "number" or scale ~= scale then
 		return false
@@ -716,6 +720,10 @@ function Theme.refreshFonts(dirtyRoles: { [string]: boolean }?)
 		end
 	end
 	Theme.unbindInstances(deadInstances)
+	notifyTextLayoutCallbacks()
+end
+
+function Theme.notifyTextLayoutCallbacks()
 	notifyTextLayoutCallbacks()
 end
 

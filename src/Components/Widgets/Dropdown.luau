@@ -2,6 +2,8 @@
 
 local Services = require("../../Core/Services")
 local Registry = require("../../Core/Registry")
+local Input = require("../../Core/Input")
+local Layout = require("../../Core/Layout")
 local Theme = require("../../Core/Theme")
 local Overlay = require("../../Core/Overlay")
 local Common = require("../Common")
@@ -520,10 +522,14 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 			return
 		end
 
+		local viewportSize = Common.getViewportSize(overlayLayer) or overlayLayer.AbsoluteSize
 		local customMenuWidth: number? = if type(config.MenuWidth) == "number" and config.MenuWidth == config.MenuWidth
 			then math.clamp(math.round(config.MenuWidth), 96, 600)
 			else nil
 		local resolvedMenuWidth = customMenuWidth or math.max(150, dropdownOuter.AbsoluteSize.X)
+		if viewportSize.X > 0 then
+			resolvedMenuWidth = math.min(resolvedMenuWidth, math.max(120, viewportSize.X - 16))
+		end
 
 		local listOuter, listInner = Common.createLinoriaBox(
 			overlayLayer,
@@ -587,9 +593,17 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 		end
 
 		local optionTextSize = Theme.getScaledTextSize(12, if activeFontRole then nil else "Label", activeTextSize)
-		local optionHeight = Common.computeLineHeight(optionTextSize, 8, 20)
+		local densityMetrics = Layout.getDensityMetrics()
+		local optionHeight = Common.computeLineHeight(optionTextSize, 8, densityMetrics.dropdownOptionMinHeight)
 		local function computeScrollHeight(): number
-			return math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
+			local rawHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
+			local layerHeight = viewportSize.Y
+			if layerHeight > 0 then
+				local topSafeMargin = math.max(8, Layout.getTopSafeInset() + 8)
+				local maxAvailable = math.max(optionHeight, layerHeight - filterHeight - topSafeMargin - 24)
+				return math.min(rawHeight, maxAvailable)
+			end
+			return rawHeight
 		end
 
 		-- Host owns list height so the overflow cue can pin to the viewport edge instead of scrolling with the canvas.
@@ -608,7 +622,7 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 			AutomaticCanvasSize = Enum.AutomaticSize.Y,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ElasticBehavior = Enum.ElasticBehavior.Never,
-			ScrollBarThickness = 4,
+			ScrollBarThickness = math.max(4, densityMetrics.scrollBarThickness),
 			ScrollBarImageTransparency = 0.35,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
@@ -793,6 +807,9 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 				}
 
 				optionButton.MouseEnter:Connect(function()
+					if not Input.hasHoverPointer() then
+						return
+					end
 					optionButton.BackgroundTransparency = 0.25
 					Theme.register(optionButton, { BackgroundColor3 = "BgHover" })
 				end)

@@ -1,6 +1,8 @@
 --!strict
 
 local Registry = require("../../Core/Registry")
+local Input = require("../../Core/Input")
+local Layout = require("../../Core/Layout")
 local Theme = require("../../Core/Theme")
 local Overlay = require("../../Core/Overlay")
 local Serializer = require("../../Core/Serializer")
@@ -362,6 +364,9 @@ local function createButtonHalf(
 
 	if isPrimary then
 		button.MouseEnter:Connect(function()
+			if not Input.hasHoverPointer() then
+				return
+			end
 			Overlay.tweenTheme(buttonInner, { BackgroundColor3 = "AccentHover" }, 0.09)
 			Overlay.tweenTheme(buttonInnerStroke, { Color = "AccentDark" }, 0.09)
 		end)
@@ -377,6 +382,9 @@ local function createButtonHalf(
 		end)
 	else
 		button.MouseEnter:Connect(function()
+			if not Input.hasHoverPointer() then
+				return
+			end
 			if isFixedRed then
 				Theme.unbindProperty(buttonStroke, "Color")
 				Overlay.tween(buttonStroke, 0.10, { Color = RISKY_RED })
@@ -489,7 +497,7 @@ function Controls.addButton(widgetContext: Shared.WidgetContext, config: Types.B
 				maxTextSize = buttonRef.TextSize
 			end
 		end
-		local nextHeight = Common.computeLineHeight(maxTextSize, 8, 20)
+		local nextHeight = Common.computeLineHeight(maxTextSize, 8, Layout.getDensityMetrics().boxMinHeight)
 		if nextHeight == lastButtonRowHeight then
 			return
 		end
@@ -677,8 +685,9 @@ function Controls.addSlider(widgetContext: Shared.WidgetContext, idx: string, co
 	local lastSliderTitleHeight = -1
 	local function syncSliderLayout()
 		local valueTextSize = math.max(displayLabel.TextSize, editBox.TextSize)
+		local densityMetrics = Layout.getDensityMetrics()
 		if isCompact then
-			local barHeight = Common.computeLineHeight(valueTextSize, 4, 15)
+			local barHeight = Common.computeLineHeight(valueTextSize, 4, densityMetrics.sliderCompactHeight)
 			local rowHeight = barHeight + 2
 			if barHeight ~= lastSliderBarHeight then
 				lastSliderBarHeight = barHeight
@@ -692,7 +701,7 @@ function Controls.addSlider(widgetContext: Shared.WidgetContext, idx: string, co
 		end
 
 		local titleHeight = Common.computeLineHeight((sliderTitle :: TextLabel).TextSize, 2, 14)
-		local barHeight = Common.computeLineHeight(valueTextSize, 1, 13)
+		local barHeight = Common.computeLineHeight(valueTextSize, 1, densityMetrics.sliderFullHeight)
 		local barY = titleHeight + 3
 		local rowHeight = barY + barHeight + 2
 
@@ -828,31 +837,93 @@ function Controls.addSlider(widgetContext: Shared.WidgetContext, idx: string, co
 	end)
 	Overlay.bindTooltip(hitButton, config.Tooltip)
 
-	hitButton.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			isDragging = true
-			Common.tweenBorderToken(sliderStroke, "Color", "AccentPrimary")
-			Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentHover" }, 0.08)
-			Registry.beginDrag(sliderOuter, updateFromPointer, function()
-				isDragging = false
-				if sliderStroke.Parent ~= nil and not isEditing then
-					Common.tweenBorderToken(sliderStroke, "Color", "BorderOuter")
-				end
-				if fill.Parent ~= nil then
-					Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentPrimary" }, 0.12)
-				end
-			end)
-			updateFromPointer(input.Position.X, input.Position.Y)
+	local function openExactEdit()
+		if isEditing then
+			return
 		end
-	end)
-
-	hitButton.MouseButton2Click:Connect(function()
 		isEditing = true
 		Common.tweenBorderToken(sliderStroke, "Color", "AccentPrimary")
 		editBox.Text = tostring(sliderObject.Value)
 		editBox.Visible = true
 		editBox:CaptureFocus()
+	end
+
+	local function restoreSliderVisuals()
+		isDragging = false
+		if sliderStroke.Parent ~= nil and not isEditing then
+			Common.tweenBorderToken(sliderStroke, "Color", "BorderOuter")
+		end
+		if fill.Parent ~= nil then
+			Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentPrimary" }, 0.12)
+		end
+	end
+
+	hitButton.InputBegan:Connect(function(input)
+		if not Input.isPrimaryPointer(input.UserInputType) then
+			return
+		end
+		isDragging = true
+		Common.tweenBorderToken(sliderStroke, "Color", "AccentPrimary")
+		Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentHover" }, 0.08)
+
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			Registry.beginDrag(sliderOuter, updateFromPointer, restoreSliderVisuals, input)
+			updateFromPointer(input.Position.X, input.Position.Y)
+			return
+		end
+
+		-- Touch 3-state FSM: hold stationary for exact TextBox input, drag past threshold to scrub, quick tap to jump.
+		local startX = input.Position.X
+		local startY = input.Position.Y
+		local thresholdSq = Registry.touchDragThreshold * Registry.touchDragThreshold
+		local hasDragged = false
+		local longPressTriggered = false
+		local isGestureActive = true
+		local longPressThread: thread? = nil
+
+		local function cancelLongPress()
+			if longPressThread ~= nil then
+				local threadToCancel = longPressThread
+				longPressThread = nil
+				if threadToCancel ~= coroutine.running() then
+					task.cancel(threadToCancel)
+				end
+			end
+		end
+
+		longPressThread = task.delay(Registry.longPressDuration, function()
+			longPressThread = nil
+			if not isGestureActive or hasDragged or Registry.isUnloaded or sliderOuter.Parent == nil then
+				return
+			end
+			longPressTriggered = true
+			isGestureActive = false
+			Registry.endDrag(sliderOuter, input)
+			openExactEdit()
+		end)
+
+		Registry.beginDrag(sliderOuter, function(pointerX: number, pointerY: number)
+			if not hasDragged then
+				local dx = pointerX - startX
+				local dy = pointerY - startY
+				if dx * dx + dy * dy < thresholdSq then
+					return
+				end
+				hasDragged = true
+				cancelLongPress()
+			end
+			updateFromPointer(pointerX, pointerY)
+		end, function()
+			isGestureActive = false
+			cancelLongPress()
+			if not hasDragged and not longPressTriggered and not isEditing and not Registry.isUnloaded then
+				updateFromPointer(startX, startY)
+			end
+			restoreSliderVisuals()
+		end, input)
 	end)
+
+	hitButton.MouseButton2Click:Connect(openExactEdit)
 
 	editBox.FocusLost:Connect(function()
 		isEditing = false
@@ -1000,6 +1071,9 @@ function Controls.addInput(widgetContext: Shared.WidgetContext, idx: string, con
 
 	Overlay.bindTooltip(box, config.Tooltip)
 	box.MouseEnter:Connect(function()
+		if not Input.hasHoverPointer() then
+			return
+		end
 		Common.tweenBorderToken(inputStroke, "Color", "AccentPrimary")
 	end)
 	box.MouseLeave:Connect(function()

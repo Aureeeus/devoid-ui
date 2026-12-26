@@ -2,11 +2,12 @@
 
 local Services = require("../../Core/Services")
 local Registry = require("../../Core/Registry")
+local Input = require("../../Core/Input")
 local Theme = require("../../Core/Theme")
 
 local CustomCursor = {}
 
-function CustomCursor.new(screenGui: ScreenGui, initialEnabled: boolean)
+function CustomCursor.new(screenGui: ScreenGui, initialEnabled: boolean | "Auto")
 	-- Keeps Roblox's cursor unlocked in first-person / LockCenter camera games while the UI is open.
 	local modalButton = Theme.create("TextButton", {
 		Name = "ModalUnlocker",
@@ -23,7 +24,8 @@ function CustomCursor.new(screenGui: ScreenGui, initialEnabled: boolean)
 	}) :: TextButton
 
 	local cursorState = {
-		enabled = initialEnabled,
+		enabled = initialEnabled ~= false,
+		isWindowOpen = false,
 		active = false,
 		hasSavedMouseIcon = false,
 		savedMouseIconEnabled = true,
@@ -135,9 +137,11 @@ function CustomCursor.new(screenGui: ScreenGui, initialEnabled: boolean)
 	local controller = {}
 
 	function controller.sync(isOpen: boolean)
-		modalButton.Modal = isOpen
+		cursorState.isWindowOpen = isOpen == true
+		local isTouch = Input.isTouchMode()
+		modalButton.Modal = cursorState.isWindowOpen and not isTouch
 
-		if not isOpen then
+		if not cursorState.isWindowOpen or isTouch then
 			stopLoop()
 			if cursorState.hasSavedMouseIcon then
 				Services.UserInputService.MouseIconEnabled = cursorState.savedMouseIconEnabled
@@ -163,14 +167,21 @@ function CustomCursor.new(screenGui: ScreenGui, initialEnabled: boolean)
 		end
 	end
 
-	function controller.setEnabled(nextEnabled: boolean, isWindowOpen: boolean)
-		cursorState.enabled = nextEnabled == true
+	function controller.setEnabled(nextEnabled: boolean | "Auto", isWindowOpen: boolean)
+		cursorState.enabled = nextEnabled ~= false
 		if isWindowOpen then
 			controller.sync(true)
 		end
 	end
 
+	local unsubscribeInputMode = Input.onModeChanged(function()
+		if cursorState.isWindowOpen then
+			controller.sync(true)
+		end
+	end)
+
 	table.insert(Registry.unloadCallbacks, function()
+		unsubscribeInputMode()
 		controller.sync(false)
 		Services.destroyDrawing(cursorState.fill)
 		Services.destroyDrawing(cursorState.outline)

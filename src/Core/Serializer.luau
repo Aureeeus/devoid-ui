@@ -100,12 +100,16 @@ function Serializer.encodeConfigPayload(
 				transparency = option.Transparency or 0,
 			})
 		elseif option.Type == "KeyPicker" then
-			table.insert(entries, {
+			local entry: Types.ConfigEntry = {
 				type = "KeyPicker",
 				idx = idx,
 				key = tostring(option.Value or "None"),
 				mode = tostring(option.Mode or "Toggle"),
-			})
+			}
+			if option.Pinned == true then
+				entry.pinned = true
+			end
+			table.insert(entries, entry)
 		end
 	end
 
@@ -188,6 +192,9 @@ function Serializer.applyConfigPayload(
 			local keyPicker = options[idx]
 			if keyPicker and not keyPicker.Ignore and type(entry.key) == "string" then
 				keyPicker:SetValue({ entry.key, entry.mode or keyPicker.Mode })
+				if type(keyPicker.SetPinned) == "function" then
+					keyPicker:SetPinned(entry.pinned == true)
+				end
 			end
 		end
 	end

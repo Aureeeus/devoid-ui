@@ -48,6 +48,10 @@ local Registry = {
 	toastListLayout = nil :: UIListLayout?,
 	watermarkFrame = nil :: Frame?,
 	keybindFrame = nil :: Frame?,
+	mobileToggleFrame = nil :: Frame?,
+	actionDockFrame = nil :: Frame?,
+	actionDockEntries = {} :: { [any]: any },
+	activeTouchReleases = {} :: { [InputObject]: () -> () },
 	mainWindow = nil :: any,
 	activeLoader = nil :: any,
 	signals = {} :: { RBXScriptConnection },
@@ -68,7 +72,24 @@ local Registry = {
 	activePopover = nil :: ActivePopover?,
 	activeDrag = nil :: ((pointerX: number, pointerY: number) -> ())?,
 	activeDragOwner = nil :: any,
+	activeDragInput = nil :: InputObject?,
 	onDragEnd = nil :: (() -> ())?,
+	inputModePreference = "Auto" :: string,
+	detectedInputMode = "Desktop" :: string,
+	resolvedInputMode = "Desktop" :: string,
+	inputModeListeners = {} :: { [(mode: string) -> ()]: boolean },
+	longPressDuration = 0.42,
+	touchDragThreshold = 8,
+	layoutModePreference = "Auto" :: string,
+	detectedLayoutMode = "Desktop" :: string,
+	resolvedLayoutMode = "Desktop" :: string,
+	densityModePreference = "Auto" :: string,
+	resolvedDensityMode = "Compact" :: string,
+	singleColumnBreakpoint = 420,
+	compactSidebarWidth = 58,
+	hideSidebarLabelsOnMobile = true,
+	safeAreaPadding = true,
+	layoutListeners = {} :: { [(layout: string, density: string) -> ()]: boolean },
 	viewportSize = nil :: Vector2?,
 	onSearchShortcut = nil :: (() -> ())?,
 	searchShortcutKey = Enum.KeyCode.K :: Enum.KeyCode?,
@@ -201,27 +222,34 @@ end
 function Registry.beginDrag(
 	owner: any,
 	onMove: (pointerX: number, pointerY: number) -> (),
-	onEnd: (() -> ())?
+	onEnd: (() -> ())?,
+	inputObject: InputObject?
 )
 	local previousOnEnd = Registry.onDragEnd
 	Registry.activeDrag = nil
 	Registry.activeDragOwner = nil
+	Registry.activeDragInput = nil
 	Registry.onDragEnd = nil
 	if previousOnEnd ~= nil then
 		previousOnEnd()
 	end
 	Registry.activeDragOwner = owner
 	Registry.activeDrag = onMove
+	Registry.activeDragInput = inputObject
 	Registry.onDragEnd = onEnd
 end
 
-function Registry.endDrag(expectedOwner: any?)
+function Registry.endDrag(expectedOwner: any?, expectedInput: InputObject?)
 	if expectedOwner ~= nil and Registry.activeDragOwner ~= expectedOwner then
+		return
+	end
+	if expectedInput ~= nil and Registry.activeDragInput ~= nil and Registry.activeDragInput ~= expectedInput then
 		return
 	end
 	local activeOnEnd = Registry.onDragEnd
 	Registry.activeDrag = nil
 	Registry.activeDragOwner = nil
+	Registry.activeDragInput = nil
 	Registry.onDragEnd = nil
 	if activeOnEnd ~= nil then
 		activeOnEnd()

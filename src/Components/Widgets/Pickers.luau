@@ -2,10 +2,13 @@
 
 local Services = require("../../Core/Services")
 local Registry = require("../../Core/Registry")
+local Input = require("../../Core/Input")
+local Layout = require("../../Core/Layout")
 local Theme = require("../../Core/Theme")
 local Overlay = require("../../Core/Overlay")
 local Serializer = require("../../Core/Serializer")
 local Hud = require("../../Containers/Hud")
+local ActionDock = require("../../Containers/ActionDock")
 local Common = require("../Common")
 local Shared = require("./Shared")
 local Types = require("../../Types")
@@ -61,6 +64,7 @@ function Pickers.createKeyPickerAttachment(
 		Mode = defaultMode,
 		Default = defaultKey,
 		SyncToggleState = config.SyncToggleState == true,
+		Pinned = config.PinToMobile == true,
 		NoUI = config.NoUI == true,
 		Ignore = config.Ignore,
 		Changed = nil,
@@ -137,6 +141,7 @@ function Pickers.createKeyPickerAttachment(
 		end
 		currentActive = active == true
 		Hud.updateKeybind(keyPicker)
+		ActionDock.syncKeybind(keyPicker)
 		Registry.notifyDependents(keyPicker)
 	end
 
@@ -163,6 +168,7 @@ function Pickers.createKeyPickerAttachment(
 	local function setMode(newMode: string)
 		applyModeTransition(newMode)
 		Hud.updateKeybind(keyPicker)
+		ActionDock.syncKeybind(keyPicker)
 		Registry.notifyDependents(keyPicker)
 		if config.Callback then
 			task.spawn(config.Callback, currentActive)
@@ -183,6 +189,7 @@ function Pickers.createKeyPickerAttachment(
 				syncToggleObject:SetValue(currentActive)
 			end
 			Hud.updateKeybind(keyPicker)
+			ActionDock.syncKeybind(keyPicker)
 			Registry.notifyDependents(keyPicker)
 			if config.Callback then
 				task.spawn(config.Callback, currentActive)
@@ -203,6 +210,7 @@ function Pickers.createKeyPickerAttachment(
 				syncToggleObject:SetValue(false)
 			end
 			Hud.updateKeybind(keyPicker)
+			ActionDock.syncKeybind(keyPicker)
 			Registry.notifyDependents(keyPicker)
 			if config.Callback then
 				task.spawn(config.Callback, false)
@@ -211,6 +219,27 @@ function Pickers.createKeyPickerAttachment(
 	}
 
 	Registry.bindKeyEntry(keyEntry, defaultKey)
+
+	function keyPicker:_triggerBegan()
+		keyEntry.onInputBegan()
+	end
+
+	function keyPicker:_triggerEnded()
+		keyEntry.onInputEnded()
+	end
+
+	function keyPicker:SetPinned(pinned: boolean)
+		local nextPinned = pinned == true
+		if keyPicker.Pinned == nextPinned then
+			return
+		end
+		keyPicker.Pinned = nextPinned
+		ActionDock.syncKeybind(keyPicker)
+	end
+
+	function keyPicker:IsPinned(): boolean
+		return keyPicker.Pinned == true
+	end
 
 	function keyPicker:GetState(): boolean
 		if keyPicker.Mode == "Always" then
@@ -235,6 +264,7 @@ function Pickers.createKeyPickerAttachment(
 		Registry.bindKeyEntry(keyEntry, keyPicker.Value)
 		refreshBadgeText()
 		Hud.updateKeybind(keyPicker)
+		ActionDock.syncKeybind(keyPicker)
 		Registry.notifyDependents(keyPicker)
 		if modeChanged and config.Callback then
 			task.spawn(config.Callback, currentActive)
@@ -274,76 +304,7 @@ function Pickers.createKeyPickerAttachment(
 		return ok
 	end
 
-	local function openModePopover()
-		if activeModeOuter ~= nil then
-			Shared.dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
-			return
-		end
-
-		Shared.cancelActiveKeyPickerListener()
-
-		local overlayLayer = Registry.overlayLayer
-		if not overlayLayer then
-			return
-		end
-
-		local modeOuter, modeInner = Common.createLinoriaBox(
-			overlayLayer,
-			UDim2.fromOffset(76, 0),
-			nil,
-			"BgCanvas",
-			Registry.zLayers.Popover,
-			false,
-			true
-		)
-		modeOuter.AutomaticSize = Enum.AutomaticSize.Y
-		modeInner.Size = UDim2.fromScale(1, 0)
-		modeInner.AutomaticSize = Enum.AutomaticSize.Y
-		Common.addPadding(modeInner, 2, 2, 2, 2)
-		Common.addListLayout(modeInner, 1)
-
-		local function closePopover()
-			if activeModeOuter == modeOuter then
-				activeModeOuter = nil
-				closeActiveModeMenu = nil
-			end
-			Shared.destroyPopoverFrame(modeOuter)
-		end
-
-		activeModeOuter = modeOuter
-		closeActiveModeMenu = closePopover
-		Overlay.registerPopover(modeOuter, closePopover, pickButton, Enum.UserInputType.MouseButton2)
-
-		local modeOptionHeight = Common.computeLineHeight(Theme.getScaledTextSize(11), 7, 18)
-		for _, modeName in allowedModes do
-			local isSelected = keyPicker.Mode == modeName
-			local optionButton = Theme.create("TextButton", {
-				Size = UDim2.new(1, 0, 0, modeOptionHeight),
-				AutoButtonColor = false,
-				BackgroundTransparency = if isSelected then 0 else 1,
-				Text = string.lower(modeName),
-				TextSize = 11,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				ZIndex = Registry.zLayers.Popover + 2,
-				Parent = modeInner,
-			}, {
-				BackgroundColor3 = "BgElevated",
-				TextColor3 = if isSelected then "AccentPrimary" else "TextSecondary",
-			}, if isSelected then "PrimaryMedium" else "Primary") :: TextButton
-			Common.applyTextStroke(optionButton)
-			Common.addPadding(optionButton, 0, 6, 0, 6)
-
-			optionButton.MouseButton1Click:Connect(function()
-				setMode(modeName)
-				Shared.dismissRegisteredPopover(modeOuter, closePopover)
-			end)
-		end
-
-		Overlay.placeBelowAnchor(modeOuter, pickOuter, 44)
-		Overlay.animatePopoverIn(modeOuter)
-	end
-
-	pickButton.MouseButton1Click:Connect(function()
+	local function enterListeningMode()
 		Overlay.closeActivePopover()
 		Shared.cancelActiveKeyPickerListener()
 		isListening = true
@@ -357,6 +318,13 @@ function Pickers.createKeyPickerAttachment(
 				end
 			end,
 			onInput = function(input: InputObject)
+				if input.UserInputType == Enum.UserInputType.Touch then
+					isListening = false
+					Registry.listeningKeyPicker = nil
+					refreshBadgeText()
+					return
+				end
+
 				if input.KeyCode == Enum.KeyCode.Escape then
 					isListening = false
 					Registry.listeningKeyPicker = nil
@@ -388,11 +356,132 @@ function Pickers.createKeyPickerAttachment(
 				end
 			end,
 		}
+	end
+
+	local function openModePopover(anchorButton: Enum.UserInputType?, includeTouchActions: boolean?)
+		if activeModeOuter ~= nil then
+			Shared.dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
+			return
+		end
+
+		Shared.cancelActiveKeyPickerListener()
+
+		local overlayLayer = Registry.overlayLayer
+		if not overlayLayer then
+			return
+		end
+
+		local modeOuter, modeInner = Common.createLinoriaBox(
+			overlayLayer,
+			UDim2.fromOffset(if includeTouchActions then 92 else 76, 0),
+			nil,
+			"BgCanvas",
+			Registry.zLayers.Popover,
+			false,
+			true
+		)
+		modeOuter.AutomaticSize = Enum.AutomaticSize.Y
+		modeInner.Size = UDim2.fromScale(1, 0)
+		modeInner.AutomaticSize = Enum.AutomaticSize.Y
+		Common.addPadding(modeInner, 2, 2, 2, 2)
+		Common.addListLayout(modeInner, 1)
+
+		local function closePopover()
+			if activeModeOuter == modeOuter then
+				activeModeOuter = nil
+				closeActiveModeMenu = nil
+			end
+			Shared.destroyPopoverFrame(modeOuter)
+		end
+
+		activeModeOuter = modeOuter
+		closeActiveModeMenu = closePopover
+		Overlay.registerPopover(modeOuter, closePopover, pickButton, anchorButton or Enum.UserInputType.MouseButton2)
+
+		local modeOptionHeight = Common.computeLineHeight(Theme.getScaledTextSize(11), 7, 18)
+		for _, modeName in allowedModes do
+			local isSelected = keyPicker.Mode == modeName
+			local optionButton = Theme.create("TextButton", {
+				Size = UDim2.new(1, 0, 0, modeOptionHeight),
+				AutoButtonColor = false,
+				BackgroundTransparency = if isSelected then 0 else 1,
+				Text = Common.formatText(modeName),
+				TextSize = 11,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				ZIndex = Registry.zLayers.Popover + 2,
+				Parent = modeInner,
+			}, {
+				BackgroundColor3 = "BgElevated",
+				TextColor3 = if isSelected then "AccentPrimary" else "TextSecondary",
+			}, if isSelected then "PrimaryMedium" else "Primary") :: TextButton
+			Common.applyTextStroke(optionButton)
+			Common.addPadding(optionButton, 0, 6, 0, 6)
+
+			optionButton.MouseButton1Click:Connect(function()
+				setMode(modeName)
+				Shared.dismissRegisteredPopover(modeOuter, closePopover)
+			end)
+		end
+
+		if includeTouchActions then
+			Theme.create("Frame", {
+				Size = UDim2.new(1, 0, 0, 1),
+				BorderSizePixel = 0,
+				ZIndex = Registry.zLayers.Popover + 2,
+				Parent = modeInner,
+			}, {
+				BackgroundColor3 = "BorderSubtle",
+			})
+
+			local function addUtilityAction(name: string, labelText: string, onClick: () -> ())
+				local actionButton = Theme.create("TextButton", {
+					Name = name,
+					Size = UDim2.new(1, 0, 0, modeOptionHeight),
+					AutoButtonColor = false,
+					BackgroundTransparency = 1,
+					Text = Common.formatText(labelText),
+					TextSize = 11,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					ZIndex = Registry.zLayers.Popover + 2,
+					Parent = modeInner,
+				}, {
+					TextColor3 = "TextSecondary",
+				}, "Primary") :: TextButton
+				Common.applyTextStroke(actionButton)
+				Common.addPadding(actionButton, 0, 6, 0, 6)
+				actionButton.MouseButton1Click:Connect(function()
+					Shared.dismissRegisteredPopover(modeOuter, closePopover)
+					onClick()
+				end)
+			end
+
+			addUtilityAction("PinAction", if keyPicker.Pinned then "unpin" else "pin to dock", function()
+				keyPicker:SetPinned(not keyPicker.Pinned)
+			end)
+			addUtilityAction("BindKeyAction", "bind key", enterListeningMode)
+			addUtilityAction("ClearKeyAction", "clear", function()
+				keyPicker:SetValue({ "None", keyPicker.Mode })
+			end)
+		end
+
+		Overlay.placeBelowAnchor(modeOuter, pickOuter, 44)
+		Overlay.animatePopoverIn(modeOuter)
+	end
+
+	pickButton.MouseButton1Click:Connect(function()
+		if Input.isTouchMode() then
+			openModePopover(Enum.UserInputType.MouseButton1, true)
+		else
+			enterListeningMode()
+		end
 	end)
 
-	pickButton.MouseButton2Click:Connect(openModePopover)
+	pickButton.MouseButton2Click:Connect(function()
+		openModePopover(Enum.UserInputType.MouseButton2, false)
+	end)
 
 	Hud.registerKeybind(keyPicker)
+	ActionDock.syncKeybind(keyPicker)
 	widgetContext.library.Options[idx] = keyPicker
 	return keyPicker
 end
@@ -599,6 +688,22 @@ function Pickers.createColorPickerAttachment(
 		return closePopover
 	end
 
+	local function copyCurrentColor()
+		Registry.colorClipboard = colorPicker.Value
+		local hexText = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value))
+		Services.copyToClipboard(hexText)
+		Overlay.notify("color copied", hexText, 2, "Info")
+	end
+
+	local function pasteClipboardColor(): boolean
+		if Registry.colorClipboard then
+			colorPicker:SetValueRGB(Registry.colorClipboard, transparency)
+			return true
+		end
+		Overlay.notify("paste color", "copy a color first", 2, "Info")
+		return false
+	end
+
 	local function openContextMenu()
 		if not beginColorPopover("menu") then
 			return
@@ -642,6 +747,9 @@ function Pickers.createColorPickerAttachment(
 			}) :: TextButton
 			Common.addPadding(actionButton, 0, 6, 0, 6)
 			actionButton.MouseEnter:Connect(function()
+				if not Input.hasHoverPointer() then
+					return
+				end
 				Theme.register(actionButton, { TextColor3 = "AccentPrimary" })
 			end)
 			actionButton.MouseLeave:Connect(function()
@@ -653,20 +761,12 @@ function Pickers.createColorPickerAttachment(
 			end)
 		end
 
-		addAction("copy color", function()
-			Registry.colorClipboard = colorPicker.Value
-			local hexText = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value))
-			Services.copyToClipboard(hexText)
-			Overlay.notify("color copied", hexText, 2, "Info")
-		end)
-
+		addAction("copy color", copyCurrentColor)
 		addAction("paste color", function()
-			if Registry.colorClipboard then
-				colorPicker:SetValueRGB(Registry.colorClipboard, transparency)
-			end
+			pasteClipboardColor()
 		end)
 
-		Overlay.placeBelowAnchor(menuOuter, swatchOuter, 0)
+		Overlay.placeBelowAnchor(menuOuter, swatchOuter, nil)
 		Overlay.animatePopoverIn(menuOuter)
 	end
 
@@ -686,11 +786,19 @@ function Pickers.createColorPickerAttachment(
 			else 0
 		local titleHeight = if hasTitle then Common.computeLineHeight(resolvedTitleSize, 4, 16) else 0
 		local topOffset = if hasTitle then math.max(24, titleHeight + 8) else 6
-		local totalHeight = topOffset + 250
+		local viewportSize = Common.getViewportSize(overlayLayer) or overlayLayer.AbsoluteSize
+		local topSafeMargin = math.max(8, Layout.getTopSafeInset() + 8)
+		local availableHeight = if viewportSize.Y > 0 then (viewportSize.Y - topSafeMargin - 16) else 1000
+		local svSize = math.clamp(availableHeight - topOffset - 74, 110, 200)
+		local pickerWidth = svSize + 30
+		local totalHeight = topOffset + svSize + 74
+		local leftWidth = if svSize == 200 then 98 else math.floor((pickerWidth - 14) * 0.45)
+		local rightWidth = (pickerWidth - 14) - leftWidth
+		local rightX = 4 + leftWidth + 6
 
 		local pickerOuter, pickerInner = Common.createLinoriaBox(
 			overlayLayer,
-			UDim2.fromOffset(230, totalHeight),
+			UDim2.fromOffset(pickerWidth, totalHeight),
 			nil,
 			"BgSurface",
 			Registry.zLayers.Popover,
@@ -734,7 +842,7 @@ function Pickers.createColorPickerAttachment(
 
 		local svOuter, svInner = Common.createLinoriaBox(
 			pickerInner,
-			UDim2.fromOffset(200, 200),
+			UDim2.fromOffset(svSize, svSize),
 			UDim2.fromOffset(4, topOffset),
 			"BgCanvas",
 			Registry.zLayers.Popover + 2,
@@ -797,8 +905,8 @@ function Pickers.createColorPickerAttachment(
 
 		local hueOuter, hueInner = Common.createLinoriaBox(
 			pickerInner,
-			UDim2.fromOffset(16, 200),
-			UDim2.fromOffset(210, topOffset),
+			UDim2.fromOffset(16, svSize),
+			UDim2.fromOffset(svSize + 10, topOffset),
 			"BgCanvas",
 			Registry.zLayers.Popover + 2,
 			false,
@@ -833,8 +941,8 @@ function Pickers.createColorPickerAttachment(
 
 		local alphaOuter, alphaInner = Common.createLinoriaBox(
 			pickerInner,
-			UDim2.fromOffset(222, 14),
-			UDim2.fromOffset(4, topOffset + 204),
+			UDim2.fromOffset(pickerWidth - 8, 14),
+			UDim2.fromOffset(4, topOffset + svSize + 4),
 			"BgElevated",
 			Registry.zLayers.Popover + 2,
 			false,
@@ -869,8 +977,8 @@ function Pickers.createColorPickerAttachment(
 
 		local _, hexInner, hexStroke = Common.createLinoriaBox(
 			pickerInner,
-			UDim2.fromOffset(98, 20),
-			UDim2.fromOffset(4, topOffset + 224),
+			UDim2.fromOffset(leftWidth, 20),
+			UDim2.fromOffset(4, topOffset + svSize + 24),
 			"BgElevated",
 			Registry.zLayers.Popover + 2,
 			true,
@@ -893,8 +1001,8 @@ function Pickers.createColorPickerAttachment(
 
 		local _, rgbInner, rgbStroke = Common.createLinoriaBox(
 			pickerInner,
-			UDim2.fromOffset(118, 20),
-			UDim2.fromOffset(108, topOffset + 224),
+			UDim2.fromOffset(rightWidth, 20),
+			UDim2.fromOffset(rightX, topOffset + svSize + 24),
 			"BgElevated",
 			Registry.zLayers.Popover + 2,
 			true,
@@ -915,6 +1023,36 @@ function Pickers.createColorPickerAttachment(
 		Common.applyTextStroke(rgbInput)
 		Common.bindHoverHighlight(rgbInput, rgbStroke, "AccentPrimary")
 
+		local function createActionButton(name: string, labelText: string, width: number, xOffset: number): TextButton
+			local _, actionInner, actionStroke = Common.createLinoriaBox(
+				pickerInner,
+				UDim2.fromOffset(width, 20),
+				UDim2.fromOffset(xOffset, topOffset + svSize + 48),
+				"BgElevated",
+				Registry.zLayers.Popover + 2,
+				true,
+				true
+			)
+			local button = Theme.create("TextButton", {
+				Name = name,
+				Size = UDim2.fromScale(1, 1),
+				BackgroundTransparency = 1,
+				AutoButtonColor = false,
+				Text = Common.formatText(labelText),
+				TextSize = 11,
+				ZIndex = Registry.zLayers.Popover + 4,
+				Parent = actionInner,
+			}, {
+				TextColor3 = "TextSecondary",
+			}, "Mono") :: TextButton
+			Common.applyTextStroke(button)
+			Common.bindHoverHighlight(button, actionStroke, "AccentPrimary")
+			return button
+		end
+
+		local copyButton = createActionButton("CopyColorButton", "copy", leftWidth, 4)
+		local pasteButton = createActionButton("PasteColorButton", "paste", rightWidth, rightX)
+
 		local function syncColorTextAndAlphaRail()
 			alphaRail.BackgroundColor3 = colorPicker.Value
 			hexInput.Text = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value))
@@ -928,6 +1066,13 @@ function Pickers.createColorPickerAttachment(
 			alphaCursor.Position = UDim2.fromScale(1 - transparency, 0)
 			syncColorTextAndAlphaRail()
 		end
+
+		copyButton.MouseButton1Click:Connect(copyCurrentColor)
+		pasteButton.MouseButton1Click:Connect(function()
+			if pasteClipboardColor() then
+				syncPickerVisuals()
+			end
+		end)
 
 		local function updateSvFromMouse(pointerX: number, pointerY: number)
 			local nextSaturation = math.clamp((pointerX - svOuter.AbsolutePosition.X) / math.max(1, svOuter.AbsoluteSize.X), 0, 1)
@@ -968,23 +1113,23 @@ function Pickers.createColorPickerAttachment(
 		end
 
 		svSurface.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			if Input.isPrimaryPointer(input.UserInputType) then
 				updateSvFromMouse(input.Position.X, input.Position.Y)
-				Registry.beginDrag(pickerOuter, updateSvFromMouse)
+				Registry.beginDrag(pickerOuter, updateSvFromMouse, nil, input)
 			end
 		end)
 
 		hueRail.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			if Input.isPrimaryPointer(input.UserInputType) then
 				updateHueFromMouse(input.Position.X, input.Position.Y)
-				Registry.beginDrag(pickerOuter, updateHueFromMouse)
+				Registry.beginDrag(pickerOuter, updateHueFromMouse, nil, input)
 			end
 		end)
 
 		alphaRail.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			if Input.isPrimaryPointer(input.UserInputType) then
 				updateAlphaFromMouse(input.Position.X, input.Position.Y)
-				Registry.beginDrag(pickerOuter, updateAlphaFromMouse)
+				Registry.beginDrag(pickerOuter, updateAlphaFromMouse, nil, input)
 			end
 		end)
 
@@ -1004,7 +1149,7 @@ function Pickers.createColorPickerAttachment(
 			syncPickerVisuals()
 		end)
 
-		Overlay.placeBelowAnchor(pickerOuter, swatchOuter, 0, totalHeight)
+		Overlay.placeBelowAnchor(pickerOuter, swatchOuter, nil, totalHeight)
 		Overlay.animatePopoverIn(pickerOuter)
 	end
 
