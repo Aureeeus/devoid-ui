@@ -806,9 +806,7 @@ local Window = Library:CreateWindow({
 	ShowMinimizeButton = "Auto", -- Shows TopHeader minimize button on Touch ("Always"/"Never"/boolean supported)
 	MobileToggle = {
 		Enabled = "Auto", -- "Auto" | "Always" | "Never" | boolean
-		Text = "UI",
-		Icon = "main",
-		Size = Vector2.new(44, 44),
+		-- Defaults to embedded full-color DEVOID logo inside a 72x44 container (Text/Icon optional)
 		CornerRadius = 0, -- Concentric inner corner computes max(0, r - 1)
 		SnapToEdge = true,
 		HideWhenOpen = false,
