@@ -510,7 +510,7 @@ local function makeMouseButton1Input(x: number, y: number)
 	}
 end
 
-local function resetEnvForTest(touchEnabled: boolean, mouseEnabled: boolean)
+local function resetEnvForTest(touchEnabled: boolean, mouseEnabled: boolean, keyboardEnabled: boolean?)
 	resetMockTimers()
 	table.clear(createdDrawings)
 	table.clear(activeSignals)
@@ -523,10 +523,27 @@ local function resetEnvForTest(touchEnabled: boolean, mouseEnabled: boolean)
 	serviceInstances.RunService.Heartbeat:Clear()
 	serviceInstances.UserInputService.TouchEnabled = touchEnabled
 	serviceInstances.UserInputService.MouseEnabled = mouseEnabled
+	serviceInstances.UserInputService.KeyboardEnabled = keyboardEnabled
 	serviceInstances.UserInputService.MouseIconEnabled = true
 end
 
 describe("Phase 1: Event-Driven InputMode & Developer Customization APIs", function()
+	test("detects Android/emulator spoofed-mouse Touch vs touchscreen Windows laptop cleanly on startup", function()
+		resetEnvForTest(true, true, false)
+		local LibraryAndroid = loadDevoidBundle(env)
+		LibraryAndroid:CreateWindow({ Title = "AndroidStartup", AutoShow = false, FlipAnimation = false })
+		assertEqual(LibraryAndroid:GetInputMode(), "Touch", "Touch + MouseEnabled + KeyboardEnabled=false must resolve to Touch")
+		assertTrue(LibraryAndroid:IsTouchInput(), "IsTouchInput() must be true for keyboardless Touch device")
+		LibraryAndroid:Unload()
+
+		resetEnvForTest(true, true, true)
+		local LibraryLaptop = loadDevoidBundle(env)
+		LibraryLaptop:CreateWindow({ Title = "LaptopStartup", AutoShow = false, FlipAnimation = false })
+		assertEqual(LibraryLaptop:GetInputMode(), "Desktop", "Touch + MouseEnabled + KeyboardEnabled=true must remain Desktop")
+		assertFalse(LibraryLaptop:IsTouchInput(), "IsTouchInput() must stay false for touchscreen laptop")
+		LibraryLaptop:Unload()
+	end)
+
 	test("auto-detects Touch vs Desktop, reacts to LastInputTypeChanged, and supports manual overrides + clamping", function()
 		resetEnvForTest(true, false)
 		local Library = loadDevoidBundle(env)

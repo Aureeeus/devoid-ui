@@ -2894,8 +2894,15 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		local sizedTrigger = findDescendant(sizedFilterDrop.Container, function(inst) return inst.ClassName == "TextButton" end)
 		sizedTrigger.MouseButton1Click:Fire()
 		local overlayLayer = findDescendant(winSearch.MainFrame.Parent, function(inst) return inst.Name == "OverlayLayer" end)
+		local function getPopoverRoot(node: any): any?
+			local cursor = node
+			while cursor ~= nil and cursor.Parent ~= overlayLayer do
+				cursor = cursor.Parent
+			end
+			return cursor
+		end
 		local sizedScroll = findDescendant(overlayLayer, function(inst) return inst.ClassName == "ScrollingFrame" and not inst.Destroyed end)
-		local sizedMenu = sizedScroll.Parent.Parent
+		local sizedMenu = getPopoverRoot(sizedScroll)
 		local sizedFilterOuter = findDescendant(sizedMenu, function(inst) return inst.ClassName == "TextBox" end).Parent.Parent
 		assertEqual(sizedMenu.Size.X.Offset, 280, "MenuWidth should set dropdown popover width to 280px")
 		assertEqual(sizedFilterOuter.Size.Y.Offset, 32, "FilterHeight should set dropdown filter box height to 32px")
@@ -2908,7 +2915,7 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		local noFilterTrigger = findDescendant(noFilterDrop.Container, function(inst) return inst.ClassName == "TextButton" end)
 		noFilterTrigger.MouseButton1Click:Fire()
 		local noFilterScroll = findDescendant(overlayLayer, function(inst) return inst.ClassName == "ScrollingFrame" and not inst.Destroyed end)
-		local noFilterMenu = noFilterScroll.Parent.Parent
+		local noFilterMenu = getPopoverRoot(noFilterScroll)
 		local suppressedFilter = findDescendant(noFilterMenu, function(inst) return inst.ClassName == "TextBox" end)
 		assertNil(suppressedFilter, "Searchable = false should suppress filter box even when > 6 items")
 
@@ -3478,21 +3485,20 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		end
 		local filterInput: any = nil
 		local optionScroll: any = nil
-		for child in listInner._children do
-			if child.ClassName == "ScrollingFrame" then
-				optionScroll = child
-			elseif child.ClassName == "Frame" then
-				for inner in child._children do
-					if inner.ClassName == "Frame" then
-						for box in inner._children do
-							if box.ClassName == "TextBox" then
-								filterInput = box
-							end
-						end
-					end
+		local function scanMenu(node: any)
+			if not node or not node._children then
+				return
+			end
+			for child in node._children do
+				if child.ClassName == "ScrollingFrame" and not child.Destroyed then
+					optionScroll = child
+				elseif child.ClassName == "TextBox" and not child.Destroyed then
+					filterInput = child
 				end
+				scanMenu(child)
 			end
 		end
+		scanMenu(listInner)
 		assertTrue(filterInput ~= nil and optionScroll ~= nil, "Expected filter TextBox and ScrollingFrame inside multi dropdown popover")
 
 		local optionButtons: { [string]: any } = {}
@@ -4277,7 +4283,10 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 
 		local overlayLayer = findDescendantLocal(winLive.MainFrame.Parent, function(c) return c.Name == "OverlayLayer" end)
 		local scrollInst = findDescendantLocal(overlayLayer, function(c) return c.ClassName == "ScrollingFrame" and not c.Destroyed end)
-		local openPopover = if scrollInst and scrollInst.Parent then scrollInst.Parent.Parent else nil
+		local openPopover = scrollInst
+		while openPopover ~= nil and openPopover.Parent ~= overlayLayer do
+			openPopover = openPopover.Parent
+		end
 		assertTrue(openPopover ~= nil, "Clicking player dropdown should open popover")
 
 		local filterBox = findDescendantLocal(openPopover, function(c) return c.ClassName == "TextBox" end)
