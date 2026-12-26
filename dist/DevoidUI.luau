@@ -417,6 +417,10 @@ __modules["Core/Registry"] = function()
 		toastListLayout = nil :: UIListLayout?,
 		watermarkFrame = nil :: Frame?,
 		keybindFrame = nil :: Frame?,
+		mobileToggleFrame = nil :: Frame?,
+		actionDockFrame = nil :: Frame?,
+		actionDockEntries = {} :: { [any]: any },
+		activeTouchReleases = {} :: { [InputObject]: () -> () },
 		mainWindow = nil :: any,
 		activeLoader = nil :: any,
 		signals = {} :: { RBXScriptConnection },
@@ -437,7 +441,24 @@ __modules["Core/Registry"] = function()
 		activePopover = nil :: ActivePopover?,
 		activeDrag = nil :: ((pointerX: number, pointerY: number) -> ())?,
 		activeDragOwner = nil :: any,
+		activeDragInput = nil :: InputObject?,
 		onDragEnd = nil :: (() -> ())?,
+		inputModePreference = "Auto" :: string,
+		detectedInputMode = "Desktop" :: string,
+		resolvedInputMode = "Desktop" :: string,
+		inputModeListeners = {} :: { [(mode: string) -> ()]: boolean },
+		longPressDuration = 0.42,
+		touchDragThreshold = 8,
+		layoutModePreference = "Auto" :: string,
+		detectedLayoutMode = "Desktop" :: string,
+		resolvedLayoutMode = "Desktop" :: string,
+		densityModePreference = "Auto" :: string,
+		resolvedDensityMode = "Compact" :: string,
+		singleColumnBreakpoint = 420,
+		compactSidebarWidth = 58,
+		hideSidebarLabelsOnMobile = true,
+		safeAreaPadding = true,
+		layoutListeners = {} :: { [(layout: string, density: string) -> ()]: boolean },
 		viewportSize = nil :: Vector2?,
 		onSearchShortcut = nil :: (() -> ())?,
 		searchShortcutKey = Enum.KeyCode.K :: Enum.KeyCode?,
@@ -570,27 +591,34 @@ __modules["Core/Registry"] = function()
 	function Registry.beginDrag(
 		owner: any,
 		onMove: (pointerX: number, pointerY: number) -> (),
-		onEnd: (() -> ())?
+		onEnd: (() -> ())?,
+		inputObject: InputObject?
 	)
 		local previousOnEnd = Registry.onDragEnd
 		Registry.activeDrag = nil
 		Registry.activeDragOwner = nil
+		Registry.activeDragInput = nil
 		Registry.onDragEnd = nil
 		if previousOnEnd ~= nil then
 			previousOnEnd()
 		end
 		Registry.activeDragOwner = owner
 		Registry.activeDrag = onMove
+		Registry.activeDragInput = inputObject
 		Registry.onDragEnd = onEnd
 	end
 
-	function Registry.endDrag(expectedOwner: any?)
+	function Registry.endDrag(expectedOwner: any?, expectedInput: InputObject?)
 		if expectedOwner ~= nil and Registry.activeDragOwner ~= expectedOwner then
+			return
+		end
+		if expectedInput ~= nil and Registry.activeDragInput ~= nil and Registry.activeDragInput ~= expectedInput then
 			return
 		end
 		local activeOnEnd = Registry.onDragEnd
 		Registry.activeDrag = nil
 		Registry.activeDragOwner = nil
+		Registry.activeDragInput = nil
 		Registry.onDragEnd = nil
 		if activeOnEnd ~= nil then
 			activeOnEnd()
@@ -607,6 +635,152 @@ __modules["Core/Registry"] = function()
 	end
 
 	return Registry
+end
+
+__modules["Core/Input"] = function()
+	local Services = __require("Core/Services")
+	local Registry = __require("Core/Registry")
+
+	local Input = {}
+
+	local PRIMARY_POINTER_TYPES: { [Enum.UserInputType]: boolean } = {
+		[Enum.UserInputType.MouseButton1] = true,
+		[Enum.UserInputType.Touch] = true,
+	}
+
+	local DISMISS_POINTER_TYPES: { [Enum.UserInputType]: boolean } = {
+		[Enum.UserInputType.MouseButton1] = true,
+		[Enum.UserInputType.MouseButton2] = true,
+		[Enum.UserInputType.Touch] = true,
+	}
+
+	local DESKTOP_INPUT_TYPES: { [Enum.UserInputType]: boolean } = {
+		[Enum.UserInputType.MouseButton1] = true,
+		[Enum.UserInputType.MouseButton2] = true,
+		[Enum.UserInputType.MouseButton3] = true,
+		[Enum.UserInputType.MouseMovement] = true,
+		[Enum.UserInputType.MouseWheel] = true,
+		[Enum.UserInputType.Keyboard] = true,
+	}
+
+	local function isFiniteNumber(value: any): boolean
+		return type(value) == "number" and value == value and math.abs(value) ~= math.huge
+	end
+
+	local function resolveDetectedMode(): Types.ResolvedInputMode
+		local userInput = Services.UserInputService
+		if userInput.TouchEnabled == true and userInput.MouseEnabled ~= true then
+			return "Touch"
+		end
+		return "Desktop"
+	end
+
+	local function syncResolvedMode()
+		local nextMode: Types.ResolvedInputMode = if Registry.inputModePreference == "Auto"
+			then (Registry.detectedInputMode :: Types.ResolvedInputMode)
+			else (Registry.inputModePreference :: Types.ResolvedInputMode)
+		if nextMode == Registry.resolvedInputMode then
+			return
+		end
+		Registry.resolvedInputMode = nextMode
+		if Registry.isUnloaded then
+			return
+		end
+		for listener in table.clone(Registry.inputModeListeners) do
+			if Registry.isUnloaded then
+				break
+			end
+			if Registry.inputModeListeners[listener] then
+				listener(nextMode)
+			end
+		end
+	end
+
+	function Input.isPrimaryPointer(inputType: Enum.UserInputType?): boolean
+		return inputType ~= nil and PRIMARY_POINTER_TYPES[inputType] == true
+	end
+
+	function Input.isDismissPointer(inputType: Enum.UserInputType?): boolean
+		return inputType ~= nil and DISMISS_POINTER_TYPES[inputType] == true
+	end
+
+	function Input.isTouchMode(): boolean
+		return Registry.resolvedInputMode == "Touch"
+	end
+
+	function Input.hasHoverPointer(): boolean
+		return Registry.resolvedInputMode == "Desktop"
+	end
+
+	function Input.getMode(): Types.ResolvedInputMode
+		return Registry.resolvedInputMode :: Types.ResolvedInputMode
+	end
+
+	function Input.getModePreference(): Types.InputMode
+		return Registry.inputModePreference :: Types.InputMode
+	end
+
+	function Input.setMode(mode: Types.InputMode): boolean
+		if mode ~= "Auto" and mode ~= "Desktop" and mode ~= "Touch" then
+			return false
+		end
+		Registry.inputModePreference = mode
+		syncResolvedMode()
+		return true
+	end
+
+	function Input.onModeChanged(callback: (mode: Types.ResolvedInputMode) -> ()): () -> ()
+		Registry.inputModeListeners[callback] = true
+		return function()
+			Registry.inputModeListeners[callback] = nil
+		end
+	end
+
+	function Input.setLongPressDuration(seconds: number): boolean
+		if not isFiniteNumber(seconds) then
+			return false
+		end
+		Registry.longPressDuration = math.clamp(seconds, 0.18, 1.5)
+		return true
+	end
+
+	function Input.setTouchDragThreshold(pixels: number): boolean
+		if not isFiniteNumber(pixels) then
+			return false
+		end
+		Registry.touchDragThreshold = math.clamp(pixels, 2, 32)
+		return true
+	end
+
+	function Input.init()
+		Registry.detectedInputMode = resolveDetectedMode()
+		syncResolvedMode()
+
+		local userInput = Services.UserInputService :: any
+		local lastInputChanged = userInput.LastInputTypeChanged
+		if lastInputChanged ~= nil then
+			Registry.trackSignal(lastInputChanged:Connect(function(inputType: Enum.UserInputType)
+				if inputType == Enum.UserInputType.Touch then
+					Registry.detectedInputMode = "Touch"
+					syncResolvedMode()
+				elseif DESKTOP_INPUT_TYPES[inputType] then
+					Registry.detectedInputMode = "Desktop"
+					syncResolvedMode()
+				end
+			end))
+		end
+	end
+
+	function Input.reset()
+		Registry.inputModePreference = "Auto"
+		Registry.detectedInputMode = "Desktop"
+		Registry.resolvedInputMode = "Desktop"
+		Registry.longPressDuration = 0.42
+		Registry.touchDragThreshold = 8
+		table.clear(Registry.inputModeListeners)
+	end
+
+	return Input
 end
 
 __modules["Core/Theme"] = function()
@@ -1230,6 +1404,10 @@ __modules["Core/Theme"] = function()
 		notifyTextLayoutCallbacks()
 	end
 
+	function Theme.notifyTextLayoutCallbacks()
+		notifyTextLayoutCallbacks()
+	end
+
 	function Theme.setTextScale(scale: number): boolean
 		if type(scale) ~= "number" or scale ~= scale then
 			return false
@@ -1325,6 +1503,10 @@ __modules["Core/Theme"] = function()
 			end
 		end
 		Theme.unbindInstances(deadInstances)
+		notifyTextLayoutCallbacks()
+	end
+
+	function Theme.notifyTextLayoutCallbacks()
 		notifyTextLayoutCallbacks()
 	end
 
@@ -1617,9 +1799,224 @@ __modules["Core/Theme"] = function()
 	return Theme
 end
 
+__modules["Core/Layout"] = function()
+	local Services = __require("Core/Services")
+	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Theme = __require("Core/Theme")
+
+	local DENSITY_METRICS: { [string]: Types.DensityMetrics } = {
+		Compact = {
+			rowMinHeight = 18,
+			boxMinHeight = 20,
+			sliderCompactHeight = 15,
+			sliderFullHeight = 13,
+			dropdownOptionMinHeight = 20,
+			scrollBarThickness = 3,
+			columnGap = 10,
+		},
+		Touch = {
+			rowMinHeight = 28,
+			boxMinHeight = 28,
+			sliderCompactHeight = 24,
+			sliderFullHeight = 22,
+			dropdownOptionMinHeight = 28,
+			scrollBarThickness = 5,
+			columnGap = 8,
+		},
+	}
+
+	local Layout = {
+		_unsubscribeInputMode = nil :: (() -> ())?,
+	}
+
+	local function isFiniteNumber(value: any): boolean
+		return type(value) == "number" and value == value and math.abs(value) ~= math.huge
+	end
+
+	function Layout.classifyViewport(viewport: Vector2?, isTouch: boolean): Types.ResolvedLayoutMode
+		if viewport == nil or viewport.X <= 0 or viewport.Y <= 0 then
+			return "Desktop"
+		end
+		local minDim = math.min(viewport.X, viewport.Y)
+		local maxDim = math.max(viewport.X, viewport.Y)
+		if viewport.X < 600 or (isTouch and minDim <= 460 and maxDim <= 960) then
+			return "Mobile"
+		end
+		if viewport.X <= 1024 or viewport.Y < 600 then
+			return "Compact"
+		end
+		return "Desktop"
+	end
+
+	function Layout.getTopSafeInset(): number
+		if not Registry.safeAreaPadding then
+			return 0
+		end
+		local ok, inset = pcall(Services.GuiService.GetGuiInset, Services.GuiService)
+		if ok and inset ~= nil and type(inset.Y) == "number" and inset.Y > 0 then
+			return math.max(0, math.round(inset.Y))
+		end
+		return 0
+	end
+
+	local function syncResolvedState(forceNotify: boolean?)
+		local nextLayout: Types.ResolvedLayoutMode = if Registry.layoutModePreference == "Auto"
+			then (Registry.detectedLayoutMode :: Types.ResolvedLayoutMode)
+			else (Registry.layoutModePreference :: Types.ResolvedLayoutMode)
+		local nextDensity: Types.ResolvedDensityMode = if Registry.densityModePreference == "Auto"
+			then (if Input.isTouchMode() then "Touch" else "Compact")
+			else (Registry.densityModePreference :: Types.ResolvedDensityMode)
+
+		local layoutChanged = nextLayout ~= Registry.resolvedLayoutMode
+		local densityChanged = nextDensity ~= Registry.resolvedDensityMode
+		if not layoutChanged and not densityChanged and not forceNotify then
+			return
+		end
+
+		Registry.resolvedLayoutMode = nextLayout
+		Registry.resolvedDensityMode = nextDensity
+
+		if densityChanged then
+			Theme.notifyTextLayoutCallbacks()
+		end
+
+		if Registry.isUnloaded then
+			return
+		end
+		for listener in table.clone(Registry.layoutListeners) do
+			if Registry.isUnloaded then
+				break
+			end
+			if Registry.layoutListeners[listener] then
+				listener(nextLayout, nextDensity)
+			end
+		end
+	end
+
+	function Layout.updateViewport(viewport: Vector2?)
+		Registry.detectedLayoutMode = Layout.classifyViewport(viewport, Input.isTouchMode())
+		syncResolvedState(false)
+	end
+
+	function Layout.getMode(): Types.ResolvedLayoutMode
+		return Registry.resolvedLayoutMode :: Types.ResolvedLayoutMode
+	end
+
+	function Layout.getDensity(): Types.ResolvedDensityMode
+		return Registry.resolvedDensityMode :: Types.ResolvedDensityMode
+	end
+
+	function Layout.getDensityMetrics(): Types.DensityMetrics
+		return DENSITY_METRICS[Registry.resolvedDensityMode] or DENSITY_METRICS.Compact
+	end
+
+	function Layout.setMode(mode: Types.LayoutMode): boolean
+		if mode ~= "Auto" and mode ~= "Desktop" and mode ~= "Compact" and mode ~= "Mobile" then
+			return false
+		end
+		Registry.layoutModePreference = mode
+		syncResolvedState(false)
+		return true
+	end
+
+	function Layout.setDensity(mode: Types.DensityMode): boolean
+		if mode ~= "Auto" and mode ~= "Compact" and mode ~= "Touch" then
+			return false
+		end
+		Registry.densityModePreference = mode
+		syncResolvedState(false)
+		return true
+	end
+
+	function Layout.configure(config: Types.ResponsiveConfig)
+		if type(config) ~= "table" then
+			return
+		end
+		local structuralChanged = false
+
+		if config.LayoutMode ~= nil then
+			if config.LayoutMode == "Auto" or config.LayoutMode == "Desktop" or config.LayoutMode == "Compact" or config.LayoutMode == "Mobile" then
+				Registry.layoutModePreference = config.LayoutMode
+			end
+		end
+		if config.Density ~= nil then
+			if config.Density == "Auto" or config.Density == "Compact" or config.Density == "Touch" then
+				Registry.densityModePreference = config.Density
+			end
+		end
+		if isFiniteNumber(config.SingleColumnBreakpoint) then
+			local clamped = math.clamp(math.round(config.SingleColumnBreakpoint :: number), 0, 1200)
+			if Registry.singleColumnBreakpoint ~= clamped then
+				Registry.singleColumnBreakpoint = clamped
+				structuralChanged = true
+			end
+		end
+		if isFiniteNumber(config.CompactSidebarWidth) then
+			local clamped = math.clamp(math.round(config.CompactSidebarWidth :: number), 44, 86)
+			if Registry.compactSidebarWidth ~= clamped then
+				Registry.compactSidebarWidth = clamped
+				structuralChanged = true
+			end
+		end
+		if config.HideSidebarLabelsOnMobile ~= nil then
+			local nextHide = config.HideSidebarLabelsOnMobile == true
+			if Registry.hideSidebarLabelsOnMobile ~= nextHide then
+				Registry.hideSidebarLabelsOnMobile = nextHide
+				structuralChanged = true
+			end
+		end
+		if config.SafeAreaPadding ~= nil then
+			local nextSafe = config.SafeAreaPadding == true
+			if Registry.safeAreaPadding ~= nextSafe then
+				Registry.safeAreaPadding = nextSafe
+				structuralChanged = true
+			end
+		end
+
+		syncResolvedState(structuralChanged)
+	end
+
+	function Layout.onChanged(callback: (layout: Types.ResolvedLayoutMode, density: Types.ResolvedDensityMode) -> ()): () -> ()
+		Registry.layoutListeners[callback] = true
+		return function()
+			Registry.layoutListeners[callback] = nil
+		end
+	end
+
+	function Layout.init()
+		if Layout._unsubscribeInputMode == nil then
+			Layout._unsubscribeInputMode = Input.onModeChanged(function()
+				Layout.updateViewport(Registry.viewportSize)
+			end)
+		end
+		Layout.updateViewport(Registry.viewportSize)
+	end
+
+	function Layout.reset()
+		if Layout._unsubscribeInputMode ~= nil then
+			Layout._unsubscribeInputMode()
+			Layout._unsubscribeInputMode = nil
+		end
+		Registry.layoutModePreference = "Auto"
+		Registry.detectedLayoutMode = "Desktop"
+		Registry.resolvedLayoutMode = "Desktop"
+		Registry.densityModePreference = "Auto"
+		Registry.resolvedDensityMode = "Compact"
+		Registry.singleColumnBreakpoint = 420
+		Registry.compactSidebarWidth = 58
+		Registry.hideSidebarLabelsOnMobile = true
+		Registry.safeAreaPadding = true
+		table.clear(Registry.layoutListeners)
+	end
+
+	return Layout
+end
+
 __modules["Components/Common"] = function()
 	local Services = __require("Core/Services")
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
 	local Theme = __require("Core/Theme")
 
 	local Common = {}
@@ -2000,6 +2397,9 @@ __modules["Components/Common"] = function()
 		local token = hoverToken or "AccentPrimary"
 		local propertyName = if targetBorder.ClassName == "UIStroke" then "Color" else "BorderColor3"
 		trigger.MouseEnter:Connect(function()
+			if not Input.hasHoverPointer() then
+				return
+			end
 			Common.tweenBorderToken(targetBorder, propertyName, token)
 		end)
 		trigger.MouseLeave:Connect(function()
@@ -2616,13 +3016,15 @@ __modules["Components/Common"] = function()
 		position: UDim2,
 		renderedSize: Vector2?,
 		viewportSize: Vector2?,
-		margin: number?
+		margin: number?,
+		topMargin: number?
 	): UDim2
 		if viewportSize == nil or viewportSize.X <= 0 or viewportSize.Y <= 0 then
 			return position
 		end
 
 		local pad = margin or 8
+		local topPad = if topMargin ~= nil then math.max(pad, topMargin) else pad
 		local size = renderedSize or targetFrame.AbsoluteSize
 		local anchor = targetFrame.AnchorPoint or Vector2.zero
 		local anchorX = position.X.Scale * viewportSize.X + position.X.Offset
@@ -2637,10 +3039,10 @@ __modules["Components/Common"] = function()
 			left = math.clamp(left, -size.X + minVisibleX, viewportSize.X - minVisibleX)
 		end
 
-		if size.Y + pad * 2 <= viewportSize.Y then
-			top = math.clamp(top, pad, viewportSize.Y - size.Y - pad)
+		if size.Y + topPad + pad <= viewportSize.Y then
+			top = math.clamp(top, topPad, viewportSize.Y - size.Y - pad)
 		else
-			top = math.clamp(top, pad, math.max(pad, viewportSize.Y - math.min(44, size.Y)))
+			top = math.clamp(top, topPad, math.max(topPad, viewportSize.Y - math.min(44, size.Y)))
 		end
 
 		local clampedAnchorX = left + (size.X * anchor.X)
@@ -2654,11 +3056,40 @@ __modules["Components/Common"] = function()
 	end
 
 	-- Compare scalar components directly so plain mock UDim2 tables match real Roblox userdata semantics.
-	local function positionsEqual(left: UDim2, right: UDim2): boolean
+	function Common.positionsEqual(left: UDim2, right: UDim2): boolean
 		return left.X.Scale == right.X.Scale
 			and left.X.Offset == right.X.Offset
 			and left.Y.Scale == right.Y.Scale
 			and left.Y.Offset == right.Y.Offset
+	end
+
+	function Common.isFiniteNumber(value: any): boolean
+		return type(value) == "number" and value == value and math.abs(value) ~= math.huge
+	end
+
+	function Common.normalizeVisibilityMode(value: any): ("Auto" | "Always" | "Never")?
+		if value == true then
+			return "Always"
+		elseif value == false then
+			return "Never"
+		elseif value == "Auto" or value == "Always" or value == "Never" then
+			return value
+		end
+		return nil
+	end
+
+	function Common.applyOptionalColor(
+		instance: Instance,
+		propertyName: string,
+		customColor: Color3?,
+		defaultToken: string
+	)
+		if customColor ~= nil then
+			Theme.unbindProperty(instance, propertyName)
+			;(instance :: any)[propertyName] = customColor
+		else
+			Theme.register(instance, { [propertyName] = defaultToken })
+		end
 	end
 
 	function Common.makeDraggable(
@@ -2670,7 +3101,7 @@ __modules["Components/Common"] = function()
 		onDragEnd: ((position: UDim2) -> ())?
 	)
 		dragHandle.InputBegan:Connect(function(input)
-			if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+			if not Input.isPrimaryPointer(input.UserInputType) then
 				return
 			end
 			if canDrag and not canDrag() then
@@ -2688,7 +3119,7 @@ __modules["Components/Common"] = function()
 					end
 					dragEnded = true
 					local endPosition = targetFrame.Position
-					if not positionsEqual(endPosition, startPosition) then
+					if not Common.positionsEqual(endPosition, startPosition) then
 						onDragEnd(endPosition)
 					end
 				end
@@ -2710,7 +3141,7 @@ __modules["Components/Common"] = function()
 				if onDragged then
 					onDragged()
 				end
-			end, handleDragEnd)
+			end, handleDragEnd, input)
 		end)
 	end
 
@@ -2720,6 +3151,8 @@ end
 __modules["Core/Overlay"] = function()
 	local Services = __require("Core/Services")
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Layout = __require("Core/Layout")
 	local Theme = __require("Core/Theme")
 	local Common = __require("Components/Common")
 
@@ -2785,7 +3218,7 @@ __modules["Core/Overlay"] = function()
 		local displayText = Common.formatText(text)
 
 		Registry.trackSignal(target.MouseEnter:Connect(function()
-			if Registry.activeDrag ~= nil or Registry.isUnloaded then
+			if not Input.hasHoverPointer() or Registry.activeDrag ~= nil or Registry.isUnloaded then
 				return
 			end
 			local tooltipFrame = Registry.tooltipFrame
@@ -2850,26 +3283,30 @@ __modules["Core/Overlay"] = function()
 		local layerPos = overlayLayer.AbsolutePosition
 		local anchorPos = anchor.AbsolutePosition
 		local anchorSize = anchor.AbsoluteSize
-		local layerSize = overlayLayer.AbsoluteSize
+		local layerSize = Common.getViewportSize(overlayLayer) or overlayLayer.AbsoluteSize
 		local popoverSize = popover.AbsoluteSize
 
 		local relativeX = anchorPos.X - layerPos.X
 		local relativeY = anchorPos.Y - layerPos.Y
 
 		local targetWidth = math.max(popoverSize.X, popover.Size.X.Offset)
-		if widthOffset then
+		if widthOffset ~= nil and widthOffset > 0 then
 			targetWidth = math.max(anchorSize.X + widthOffset, 150)
 		end
 		local popoverHeight = math.max(popoverSize.Y, estimatedHeight or 0)
 
 		local targetX = relativeX
 		local targetY = relativeY + anchorSize.Y + 2
+		local topSafeMargin = math.max(8, Layout.getTopSafeInset() + 8)
 
-		if layerSize.X > 0 and targetX + targetWidth > layerSize.X - 8 then
-			targetX = math.max(8, layerSize.X - targetWidth - 8)
+		if layerSize.X > 0 then
+			targetX = math.clamp(targetX, 8, math.max(8, layerSize.X - targetWidth - 8))
 		end
-		if layerSize.Y > 0 and popoverHeight > 0 and (targetY + popoverHeight > layerSize.Y - 8) and (relativeY > popoverHeight + 8) then
-			targetY = math.max(8, relativeY - popoverHeight - 2)
+		if layerSize.Y > 0 and popoverHeight > 0 then
+			if (targetY + popoverHeight > layerSize.Y - 8) and (relativeY > popoverHeight + topSafeMargin) then
+				targetY = relativeY - popoverHeight - 2
+			end
+			targetY = math.clamp(targetY, topSafeMargin, math.max(topSafeMargin, layerSize.Y - popoverHeight - 8))
 		end
 
 		popover.Position = UDim2.fromOffset(math.round(targetX), math.round(targetY))
@@ -3038,6 +3475,8 @@ __modules["Core/Overlay"] = function()
 		Registry.toastLayer = toastLayer
 		Registry.toastListLayout = toastListLayout
 		applyToastLayerLayout(false)
+		Input.init()
+		Layout.init()
 
 		-- Centralized O(1) dispatcher for popovers, keypickers, search shortcut, and window toggles.
 		Registry.trackSignal(Services.UserInputService.InputBegan:Connect(function(input, gameProcessed)
@@ -3052,15 +3491,14 @@ __modules["Core/Overlay"] = function()
 				return
 			end
 
-			if
-				input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.MouseButton2
-			then
+			if Input.isDismissPointer(input.UserInputType) then
 				local active = Registry.activePopover
 				if active and active.container.Parent ~= nil and active.container.Visible then
-					-- Skip closing on matching MouseButton press over the anchor trigger so its click handler toggles cleanly.
+					-- Skip closing on matching pointer press over the anchor trigger so its click handler toggles cleanly.
 					local insideContainer = isPointInsideGui(input.Position, active.container)
-					local matchesAnchorButton = active.anchorButton == nil or input.UserInputType == active.anchorButton
+					local matchesAnchorButton = active.anchorButton == nil
+						or input.UserInputType == active.anchorButton
+						or (input.UserInputType == Enum.UserInputType.Touch and active.anchorButton == Enum.UserInputType.MouseButton1)
 					local insideTriggerAnchor = matchesAnchorButton
 						and active.anchor ~= nil
 						and active.anchor.Parent ~= nil
@@ -3103,34 +3541,53 @@ __modules["Core/Overlay"] = function()
 		end))
 
 		Registry.trackSignal(Services.UserInputService.InputChanged:Connect(function(input)
-			if input.UserInputType ~= Enum.UserInputType.MouseMovement then
-				return
-			end
 			local dragHandler = Registry.activeDrag
-			local tooltipTarget = Registry.activeTooltipTarget
-			if dragHandler == nil and tooltipTarget == nil then
-				return
-			end
-
-			local position = input.Position
-			if dragHandler then
-				if tooltipTarget then
+			if dragHandler ~= nil then
+				local dragInput = Registry.activeDragInput
+				local isTrackedTouch = dragInput ~= nil and dragInput.UserInputType == Enum.UserInputType.Touch
+				if isTrackedTouch then
+					if input ~= dragInput then
+						return
+					end
+				elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then
+					return
+				end
+				if Registry.activeTooltipTarget ~= nil then
 					Overlay.hideTooltip()
 				end
+				local position = input.Position
 				dragHandler(position.X, position.Y)
 				return
 			end
-			if tooltipTarget then
-				if tooltipTarget.Parent == nil or not tooltipTarget.Visible then
-					Overlay.hideTooltip()
-				else
-					Overlay.positionTooltip(position.X, position.Y)
-				end
+
+			if input.UserInputType ~= Enum.UserInputType.MouseMovement or not Input.hasHoverPointer() then
+				return
+			end
+			local tooltipTarget = Registry.activeTooltipTarget
+			if tooltipTarget == nil then
+				return
+			end
+			if tooltipTarget.Parent == nil or not tooltipTarget.Visible then
+				Overlay.hideTooltip()
+			else
+				local position = input.Position
+				Overlay.positionTooltip(position.X, position.Y)
 			end
 		end))
 
 		Registry.trackSignal(Services.UserInputService.InputEnded:Connect(function(input, _gameProcessed)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			local touchRelease = Registry.activeTouchReleases[input]
+			if touchRelease ~= nil then
+				Registry.activeTouchReleases[input] = nil
+				touchRelease()
+			end
+
+			local dragInput = Registry.activeDragInput
+			if dragInput ~= nil and dragInput.UserInputType == Enum.UserInputType.Touch then
+				if input == dragInput then
+					Registry.endDrag(nil, input)
+				end
+			elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
 				Registry.endDrag(nil)
 			end
 
@@ -3475,12 +3932,16 @@ __modules["Core/Serializer"] = function()
 					transparency = option.Transparency or 0,
 				})
 			elseif option.Type == "KeyPicker" then
-				table.insert(entries, {
+				local entry: Types.ConfigEntry = {
 					type = "KeyPicker",
 					idx = idx,
 					key = tostring(option.Value or "None"),
 					mode = tostring(option.Mode or "Toggle"),
-				})
+				}
+				if option.Pinned == true then
+					entry.pinned = true
+				end
+				table.insert(entries, entry)
 			end
 		end
 
@@ -3563,6 +4024,9 @@ __modules["Core/Serializer"] = function()
 				local keyPicker = options[idx]
 				if keyPicker and not keyPicker.Ignore and type(entry.key) == "string" then
 					keyPicker:SetValue({ entry.key, entry.mode or keyPicker.Mode })
+					if type(keyPicker.SetPinned) == "function" then
+						keyPicker:SetPinned(entry.pinned == true)
+					end
 				end
 			end
 		end
@@ -4212,15 +4676,6 @@ __modules["Containers/Hud"] = function()
 		end
 	end
 
-	local function applyOptionalColor(instance: Instance, propertyName: string, customColor: Color3?, defaultToken: string)
-		if customColor ~= nil then
-			Theme.unbindProperty(instance, propertyName)
-			;(instance :: any)[propertyName] = customColor
-		else
-			Theme.register(instance, { [propertyName] = defaultToken })
-		end
-	end
-
 	local function formatKeybindTitle(rawTitle: string): string
 		return if Hud._keybindLowercase then string.lower(rawTitle) else rawTitle
 	end
@@ -4469,8 +4924,8 @@ __modules["Containers/Hud"] = function()
 		local isActive = entry.active == true
 		local customColor = Hud._keybindAccentColor
 		if isActive then
-			applyOptionalColor(entry.nameLabel, "TextColor3", customColor, "AccentPrimary")
-			applyOptionalColor(entry.keycapLabel, "TextColor3", customColor, "AccentPrimary")
+			Common.applyOptionalColor(entry.nameLabel, "TextColor3", customColor, "AccentPrimary")
+			Common.applyOptionalColor(entry.keycapLabel, "TextColor3", customColor, "AccentPrimary")
 			Theme.register(entry.modeLabel, { TextColor3 = "TextSecondary" })
 		else
 			Theme.register(entry.nameLabel, { TextColor3 = "TextMuted" })
@@ -4482,7 +4937,7 @@ __modules["Containers/Hud"] = function()
 	local function applyKeybindAccentColor()
 		local customColor = Hud._keybindAccentColor
 		if Hud._keybindHeaderRule then
-			applyOptionalColor(Hud._keybindHeaderRule, "BackgroundColor3", customColor, "AccentPrimary")
+			Common.applyOptionalColor(Hud._keybindHeaderRule, "BackgroundColor3", customColor, "AccentPrimary")
 		end
 		for _, entry in Registry.keybindHudEntries do
 			applyRowActiveColors(entry)
@@ -4838,7 +5293,7 @@ __modules["Containers/Hud"] = function()
 				})
 			end
 			if config.AccentColor ~= nil then
-				applyOptionalColor(Hud._watermarkSpecular, "BorderColor3", config.AccentColor, "AccentPrimary")
+				Common.applyOptionalColor(Hud._watermarkSpecular, "BorderColor3", config.AccentColor, "AccentPrimary")
 			end
 		end
 		if Hud._watermarkDot then
@@ -4846,12 +5301,12 @@ __modules["Containers/Hud"] = function()
 				Hud._watermarkDot.Visible = config.ShowDot == true
 			end
 			if config.DotColor ~= nil then
-				applyOptionalColor(Hud._watermarkDot, "BackgroundColor3", config.DotColor, "AccentPrimary")
+				Common.applyOptionalColor(Hud._watermarkDot, "BackgroundColor3", config.DotColor, "AccentPrimary")
 			end
 		end
 		if Hud._watermarkIcon then
 			if config.IconColor ~= nil then
-				applyOptionalColor(Hud._watermarkIcon, "ImageColor3", config.IconColor, "AccentPrimary")
+				Common.applyOptionalColor(Hud._watermarkIcon, "ImageColor3", config.IconColor, "AccentPrimary")
 			end
 			if config.Icon ~= nil then
 				if config.Icon == "" then
@@ -5226,8 +5681,1444 @@ __modules["Containers/Hud"] = function()
 	return Hud
 end
 
+__modules["Containers/MobileToggle"] = function()
+	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Layout = __require("Core/Layout")
+	local Theme = __require("Core/Theme")
+	local Overlay = __require("Core/Overlay")
+	local Icons = __require("Core/Icons")
+	local Common = __require("Components/Common")
+
+	local DEFAULT_SIZE = Vector2.new(44, 44)
+	local MIN_SIZE = Vector2.new(32, 32)
+	local MAX_SIZE = Vector2.new(180, 72)
+	local VIEWPORT_MARGIN = 8
+
+	local MobileToggle = {
+		_outer = nil :: Frame?,
+		_inner = nil :: Frame?,
+		_outerStroke = nil :: UIStroke?,
+		_accentRule = nil :: Frame?,
+		_statusDot = nil :: Frame?,
+		_icon = nil :: ImageLabel?,
+		_label = nil :: TextLabel?,
+		_hitButton = nil :: TextButton?,
+		_outerCorner = nil :: UICorner?,
+		_innerCorner = nil :: UICorner?,
+		_mode = "Auto" :: Types.MobileToggleMode,
+		_rawText = "D",
+		_hasExplicitSize = false,
+		_size = DEFAULT_SIZE,
+		_cornerRadius = 0,
+		_draggable = true,
+		_snapToEdge = false,
+		_hideWhenOpen = false,
+		_lowercase = true,
+		_showDot = true,
+		_dotColor = nil :: Color3?,
+		_accentColor = nil :: Color3?,
+		_iconColor = nil :: Color3?,
+		_isWindowOpen = false,
+		_hasCustomPosition = false,
+		_onPositionChanged = nil :: ((position: UDim2) -> ())?,
+		_onToggle = nil :: ((isOpen: boolean) -> ())?,
+		_unsubscribeInputMode = nil :: (() -> ())?,
+	}
+
+	local function getTopSafeMargin(): number
+		return math.max(VIEWPORT_MARGIN, Layout.getTopSafeInset() + VIEWPORT_MARGIN)
+	end
+
+	local function getRenderedSize(): Vector2
+		local width = math.clamp(math.round(MobileToggle._size.X), MIN_SIZE.X, MAX_SIZE.X)
+		local height = math.clamp(math.round(MobileToggle._size.Y), MIN_SIZE.Y, MAX_SIZE.Y)
+		return Vector2.new(width, height)
+	end
+
+	local function clampPosition(position: UDim2): UDim2
+		local outer = MobileToggle._outer
+		if not outer then
+			return position
+		end
+		return Common.clampFramePosition(
+			outer,
+			position,
+			getRenderedSize(),
+			Common.getViewportSize(outer),
+			VIEWPORT_MARGIN,
+			getTopSafeMargin()
+		)
+	end
+
+	local function syncOpenStateVisuals()
+		local isOpen = MobileToggle._isWindowOpen
+		local accentRule = MobileToggle._accentRule
+		if accentRule then
+			Common.applyOptionalColor(accentRule, "BackgroundColor3", MobileToggle._accentColor, "AccentPrimary")
+			accentRule.BackgroundTransparency = if isOpen then 0 else 0.45
+		end
+
+		local statusDot = MobileToggle._statusDot
+		if statusDot then
+			statusDot.Visible = MobileToggle._showDot
+			if isOpen then
+				Common.applyOptionalColor(statusDot, "BackgroundColor3", MobileToggle._dotColor, "AccentPrimary")
+			else
+				Theme.register(statusDot, { BackgroundColor3 = "TextMuted" })
+			end
+		end
+	end
+
+	local function applyCornerGeometry()
+		local outer = MobileToggle._outer
+		local inner = MobileToggle._inner
+		if not outer or not inner then
+			return
+		end
+		local radius = math.clamp(math.round(MobileToggle._cornerRadius), 0, 22)
+		MobileToggle._cornerRadius = radius
+		if radius > 0 then
+			if MobileToggle._outerCorner == nil then
+				MobileToggle._outerCorner = Common.addCorner(outer, radius)
+			else
+				MobileToggle._outerCorner.CornerRadius = UDim.new(0, radius)
+			end
+			local innerRadius = math.max(0, radius - 1)
+			if innerRadius > 0 then
+				if MobileToggle._innerCorner == nil then
+					MobileToggle._innerCorner = Common.addCorner(inner, innerRadius)
+				else
+					MobileToggle._innerCorner.CornerRadius = UDim.new(0, innerRadius)
+				end
+			elseif MobileToggle._innerCorner ~= nil then
+				MobileToggle._innerCorner:Destroy()
+				MobileToggle._innerCorner = nil
+			end
+		else
+			if MobileToggle._outerCorner ~= nil then
+				MobileToggle._outerCorner:Destroy()
+				MobileToggle._outerCorner = nil
+			end
+			if MobileToggle._innerCorner ~= nil then
+				MobileToggle._innerCorner:Destroy()
+				MobileToggle._innerCorner = nil
+			end
+		end
+	end
+
+	local function syncDimensionsAndText()
+		local outer = MobileToggle._outer
+		local label = MobileToggle._label
+		local icon = MobileToggle._icon
+		if not outer or not label then
+			return
+		end
+
+		local displayText = if MobileToggle._lowercase then string.lower(MobileToggle._rawText) else MobileToggle._rawText
+		label.Text = displayText
+		label.Visible = displayText ~= ""
+
+		local hasIcon = icon ~= nil and icon.Visible == true
+		local targetWidth: number
+		local targetHeight: number
+		if MobileToggle._hasExplicitSize then
+			targetWidth = math.clamp(math.round(MobileToggle._size.X), MIN_SIZE.X, MAX_SIZE.X)
+			targetHeight = math.clamp(math.round(MobileToggle._size.Y), MIN_SIZE.Y, MAX_SIZE.Y)
+		else
+			local estimatedTextWidth = if displayText ~= ""
+				then math.ceil(#displayText * (label.TextSize * 0.62))
+				else 0
+			local contentWidth = estimatedTextWidth + (if hasIcon then 16 else 0) + (if hasIcon and displayText ~= "" then 5 else 0)
+			local neededWidth = if #displayText <= 2 and not hasIcon then DEFAULT_SIZE.X else (contentWidth + 18)
+			targetWidth = math.clamp(math.max(DEFAULT_SIZE.X, neededWidth), DEFAULT_SIZE.X, MAX_SIZE.X)
+			targetHeight = math.max(DEFAULT_SIZE.Y, Common.computeLineHeight(label.TextSize, 14, DEFAULT_SIZE.Y))
+		end
+
+		MobileToggle._size = Vector2.new(targetWidth, targetHeight)
+		outer.Size = UDim2.fromOffset(targetWidth, targetHeight)
+	end
+
+	local function snapPositionToNearestEdge(currentPosition: UDim2): UDim2
+		local outer = MobileToggle._outer
+		if not outer then
+			return currentPosition
+		end
+		local viewport = Common.getViewportSize(outer)
+		if viewport == nil or viewport.X <= 0 then
+			return currentPosition
+		end
+		local size = getRenderedSize()
+		local currentX = currentPosition.X.Scale * viewport.X + currentPosition.X.Offset
+		local currentY = currentPosition.Y.Scale * viewport.Y + currentPosition.Y.Offset
+		local centerX = currentX + size.X * 0.5
+		local targetX = if centerX <= viewport.X * 0.5
+			then VIEWPORT_MARGIN
+			else math.max(VIEWPORT_MARGIN, viewport.X - size.X - VIEWPORT_MARGIN)
+		return clampPosition(UDim2.fromOffset(math.round(targetX), math.round(currentY)))
+	end
+
+	function MobileToggle.syncVisibility()
+		local outer = MobileToggle._outer
+		if not outer then
+			return
+		end
+		local mode = MobileToggle._mode
+		local allowedByMode = (mode == "Always") or (mode == "Auto" and Input.isTouchMode())
+		local hiddenWhileOpen = MobileToggle._hideWhenOpen and MobileToggle._isWindowOpen
+		outer.Visible = allowedByMode and not hiddenWhileOpen
+	end
+
+	function MobileToggle.syncWindowState(isOpen: boolean)
+		MobileToggle._isWindowOpen = isOpen == true
+		syncOpenStateVisuals()
+		MobileToggle.syncVisibility()
+	end
+
+	function MobileToggle.setVisibility(modeOrVisible: boolean | Types.MobileToggleMode): boolean
+		local normalized = Common.normalizeVisibilityMode(modeOrVisible)
+		if normalized == nil then
+			return false
+		end
+		MobileToggle._mode = normalized
+		MobileToggle.syncVisibility()
+		return true
+	end
+
+	function MobileToggle.clampToViewport()
+		local outer = MobileToggle._outer
+		if not outer then
+			return
+		end
+		if not MobileToggle._hasCustomPosition then
+			local size = getRenderedSize()
+			outer.Position = clampPosition(UDim2.new(1, -(size.X + 12), 0, getTopSafeMargin() + 4))
+			return
+		end
+		outer.Position = clampPosition(outer.Position)
+	end
+
+	function MobileToggle.configure(config: Types.MobileToggleConfig)
+		if type(config) ~= "table" then
+			return
+		end
+
+		local sizeOrTextDirty = false
+
+		if config.Enabled ~= nil then
+			local normalized = Common.normalizeVisibilityMode(config.Enabled)
+			if normalized ~= nil then
+				MobileToggle._mode = normalized
+			end
+		end
+		if config.Lowercase ~= nil then
+			MobileToggle._lowercase = config.Lowercase == true
+			sizeOrTextDirty = true
+		end
+		if config.Text ~= nil then
+			MobileToggle._rawText = tostring(config.Text)
+			sizeOrTextDirty = true
+		end
+		if config.FontRole ~= nil and MobileToggle._label then
+			Theme.registerFont(MobileToggle._label, config.FontRole)
+			sizeOrTextDirty = true
+		end
+		if config.TextSize ~= nil and MobileToggle._label then
+			if Theme.setInstanceTextSize(MobileToggle._label, config.TextSize, true) then
+				sizeOrTextDirty = true
+			end
+		end
+		if config.Size ~= nil then
+			local rawSize: any = config.Size
+			if type(rawSize) == "table" or typeof(rawSize) == "Vector2" then
+				if Common.isFiniteNumber(rawSize.X) and Common.isFiniteNumber(rawSize.Y) then
+					MobileToggle._hasExplicitSize = true
+					MobileToggle._size = Vector2.new(
+						math.clamp(math.round(rawSize.X), MIN_SIZE.X, MAX_SIZE.X),
+						math.clamp(math.round(rawSize.Y), MIN_SIZE.Y, MAX_SIZE.Y)
+					)
+					sizeOrTextDirty = true
+				end
+			end
+		end
+		if config.CornerRadius ~= nil and Common.isFiniteNumber(config.CornerRadius) then
+			MobileToggle._cornerRadius = config.CornerRadius
+			applyCornerGeometry()
+		end
+		if config.Draggable ~= nil then
+			MobileToggle._draggable = config.Draggable == true
+		end
+		if config.SnapToEdge ~= nil then
+			MobileToggle._snapToEdge = config.SnapToEdge == true
+		end
+		if config.HideWhenOpen ~= nil then
+			MobileToggle._hideWhenOpen = config.HideWhenOpen == true
+		end
+		if config.ShowDot ~= nil then
+			MobileToggle._showDot = config.ShowDot == true
+		end
+		if config.DotColor ~= nil then
+			MobileToggle._dotColor = config.DotColor
+		end
+		if config.AccentColor ~= nil then
+			MobileToggle._accentColor = config.AccentColor
+		end
+		if config.IconColor ~= nil then
+			MobileToggle._iconColor = config.IconColor
+			if MobileToggle._icon then
+				Common.applyOptionalColor(MobileToggle._icon, "ImageColor3", MobileToggle._iconColor, "AccentPrimary")
+			end
+		end
+		if config.Icon ~= nil and MobileToggle._icon then
+			if config.Icon == "" then
+				MobileToggle._icon.Image = ""
+				MobileToggle._icon.Visible = false
+				sizeOrTextDirty = true
+			else
+				Icons.resolveAsync(config.Icon, function(assetId: string)
+					local icon = MobileToggle._icon
+					if not icon or icon.Parent == nil then
+						return
+					end
+					icon.Image = assetId
+					icon.Visible = true
+					syncDimensionsAndText()
+					MobileToggle.clampToViewport()
+				end, MobileToggle._icon)
+			end
+		end
+		if config.OnPositionChanged ~= nil then
+			MobileToggle._onPositionChanged = config.OnPositionChanged
+		end
+		if config.OnToggle ~= nil then
+			MobileToggle._onToggle = config.OnToggle
+		end
+
+		if sizeOrTextDirty then
+			syncDimensionsAndText()
+		end
+
+		syncOpenStateVisuals()
+
+		if config.Position ~= nil and MobileToggle._outer then
+			MobileToggle._hasCustomPosition = true
+			MobileToggle._outer.Position = clampPosition(config.Position)
+		else
+			MobileToggle.clampToViewport()
+		end
+
+		MobileToggle.syncVisibility()
+	end
+
+	function MobileToggle.init(hudLayer: Frame)
+		if MobileToggle._outer ~= nil and MobileToggle._outer.Parent ~= nil then
+			return
+		end
+
+		local initialTop = getTopSafeMargin() + 4
+		local outer, inner, outerStroke = Common.createLinoriaBox(
+			hudLayer,
+			UDim2.fromOffset(DEFAULT_SIZE.X, DEFAULT_SIZE.Y),
+			UDim2.new(1, -(DEFAULT_SIZE.X + 12), 0, initialTop),
+			"BgSidebar",
+			Registry.zLayers.Hud + 6,
+			false,
+			true,
+			0
+		)
+		outer.Name = "MobileToggle"
+		outer.Visible = false
+		inner.Name = "MobileToggleInner"
+		inner.ClipsDescendants = true
+		Common.addHudDepth(inner)
+
+		local accentRule = Common.addAccentRule(
+			inner,
+			"AccentRule",
+			UDim2.fromOffset(0, 0),
+			UDim2.new(1, 0, 0, Common.HEADER_RULE_THICKNESS),
+			Registry.zLayers.Hud + 8
+		)
+
+		local statusDot = Theme.create("Frame", {
+			Name = "StatusDot",
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -5, 0, 5),
+			Size = UDim2.fromOffset(5, 5),
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Hud + 8,
+			Parent = inner,
+		}, {
+			BackgroundColor3 = "TextMuted",
+		}) :: Frame
+		Common.addCorner(statusDot, 3)
+
+		local contentRow = Theme.create("Frame", {
+			Name = "ContentRow",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.new(1, -12, 1, -8),
+			BackgroundTransparency = 1,
+			ZIndex = Registry.zLayers.Hud + 8,
+			Parent = inner,
+		}) :: Frame
+		local rowLayout = Common.addListLayout(contentRow, 5, Enum.FillDirection.Horizontal)
+		rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+		local icon = Theme.create("ImageLabel", {
+			Name = "ToggleIcon",
+			LayoutOrder = 1,
+			Size = UDim2.fromOffset(16, 16),
+			BackgroundTransparency = 1,
+			ScaleType = Enum.ScaleType.Fit,
+			Image = "",
+			Visible = false,
+			ZIndex = Registry.zLayers.Hud + 8,
+			Parent = contentRow,
+		}, {
+			ImageColor3 = "AccentPrimary",
+		}) :: ImageLabel
+
+		local label = Theme.create("TextLabel", {
+			Name = "ToggleLabel",
+			LayoutOrder = 2,
+			Size = UDim2.fromOffset(0, 18),
+			AutomaticSize = Enum.AutomaticSize.X,
+			BackgroundTransparency = 1,
+			Text = "d",
+			TextSize = 13,
+			FontFace = Theme.Fonts.Mono,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			ZIndex = Registry.zLayers.Hud + 8,
+			Parent = contentRow,
+		}, {
+			TextColor3 = "TextPrimary",
+		}, "Mono") :: TextLabel
+		Common.applyTextStroke(label)
+
+		local hitButton = Theme.create("TextButton", {
+			Name = "HitButton",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			AutoButtonColor = false,
+			Active = true,
+			Text = "",
+			ZIndex = Registry.zLayers.Hud + 10,
+			Parent = inner,
+		}) :: TextButton
+
+		MobileToggle._outer = outer
+		MobileToggle._inner = inner
+		MobileToggle._outerStroke = outerStroke
+		MobileToggle._accentRule = accentRule
+		MobileToggle._statusDot = statusDot
+		MobileToggle._icon = icon
+		MobileToggle._label = label
+		MobileToggle._hitButton = hitButton
+
+		Registry.mobileToggleFrame = outer
+
+		Common.bindHoverHighlight(hitButton, outerStroke, "AccentPrimary")
+
+		hitButton.InputBegan:Connect(function(input)
+			if not Input.isPrimaryPointer(input.UserInputType) then
+				return
+			end
+			local startX = input.Position.X
+			local startY = input.Position.Y
+			local startPosition = outer.Position
+			local thresholdSq = Registry.touchDragThreshold * Registry.touchDragThreshold
+			local hasDragged = false
+
+			Common.tweenBorderToken(outerStroke, "Color", "AccentPrimary")
+			Overlay.tweenTheme(inner, { BackgroundColor3 = "BgHover" }, 0.08)
+
+			Registry.beginDrag(outer, function(pointerX: number, pointerY: number)
+				if not MobileToggle._draggable then
+					return
+				end
+				local dx = pointerX - startX
+				local dy = pointerY - startY
+				if not hasDragged then
+					if dx * dx + dy * dy < thresholdSq then
+						return
+					end
+					hasDragged = true
+				end
+				local candidate = UDim2.new(
+					startPosition.X.Scale,
+					startPosition.X.Offset + dx,
+					startPosition.Y.Scale,
+					startPosition.Y.Offset + dy
+				)
+				outer.Position = clampPosition(candidate)
+			end, function()
+				if outerStroke.Parent ~= nil then
+					Common.tweenBorderToken(outerStroke, "Color", "BorderOuter")
+				end
+				if inner.Parent ~= nil then
+					Overlay.tweenTheme(inner, { BackgroundColor3 = "BgSidebar" }, 0.12)
+				end
+				if Registry.isUnloaded then
+					return
+				end
+				if hasDragged then
+					MobileToggle._hasCustomPosition = true
+					if MobileToggle._snapToEdge then
+						outer.Position = snapPositionToNearestEdge(outer.Position)
+					end
+					if not Common.positionsEqual(outer.Position, startPosition) and MobileToggle._onPositionChanged ~= nil then
+						MobileToggle._onPositionChanged(outer.Position)
+					end
+					return
+				end
+				local mainWindow = Registry.mainWindow
+				if mainWindow ~= nil then
+					local nextOpen = not (mainWindow.IsOpen == true)
+					mainWindow:SetVisible(nextOpen)
+					if MobileToggle._onToggle ~= nil then
+						task.spawn(MobileToggle._onToggle, nextOpen)
+					end
+				end
+			end, input)
+		end)
+
+		Theme.registerTextLayoutCallback(outer, function()
+			if not MobileToggle._hasExplicitSize then
+				syncDimensionsAndText()
+				MobileToggle.clampToViewport()
+			end
+		end)
+
+		MobileToggle._unsubscribeInputMode = Input.onModeChanged(function()
+			MobileToggle.syncVisibility()
+		end)
+
+		syncDimensionsAndText()
+		syncOpenStateVisuals()
+		MobileToggle.clampToViewport()
+		MobileToggle.syncVisibility()
+	end
+
+	function MobileToggle.reset()
+		if MobileToggle._unsubscribeInputMode ~= nil then
+			MobileToggle._unsubscribeInputMode()
+			MobileToggle._unsubscribeInputMode = nil
+		end
+		MobileToggle._outer = nil
+		MobileToggle._inner = nil
+		MobileToggle._outerStroke = nil
+		MobileToggle._accentRule = nil
+		MobileToggle._statusDot = nil
+		MobileToggle._icon = nil
+		MobileToggle._label = nil
+		MobileToggle._hitButton = nil
+		MobileToggle._outerCorner = nil
+		MobileToggle._innerCorner = nil
+		MobileToggle._mode = "Auto"
+		MobileToggle._rawText = "D"
+		MobileToggle._hasExplicitSize = false
+		MobileToggle._size = DEFAULT_SIZE
+		MobileToggle._cornerRadius = 0
+		MobileToggle._draggable = true
+		MobileToggle._snapToEdge = false
+		MobileToggle._hideWhenOpen = false
+		MobileToggle._lowercase = true
+		MobileToggle._showDot = true
+		MobileToggle._dotColor = nil
+		MobileToggle._accentColor = nil
+		MobileToggle._iconColor = nil
+		MobileToggle._isWindowOpen = false
+		MobileToggle._hasCustomPosition = false
+		MobileToggle._onPositionChanged = nil
+		MobileToggle._onToggle = nil
+		Registry.mobileToggleFrame = nil
+	end
+
+	return MobileToggle
+end
+
+__modules["Containers/ActionDock"] = function()
+	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Layout = __require("Core/Layout")
+	local Theme = __require("Core/Theme")
+	local Common = __require("Components/Common")
+
+	local VIEWPORT_MARGIN = 8
+
+	local ActionDock = {
+		_outer = nil :: Frame?,
+		_inner = nil :: Frame?,
+		_outerStroke = nil :: UIStroke?,
+		_accentRule = nil :: Frame?,
+		_contentWrap = nil :: Frame?,
+		_contentLayout = nil :: UIListLayout?,
+		_dragHandle = nil :: Frame?,
+		_dragDotsLayout = nil :: UIListLayout?,
+		_chipContainer = nil :: Frame?,
+		_chipLayout = nil :: UIListLayout?,
+		_floatingLayer = nil :: Frame?,
+		_mode = "Auto" :: Types.ActionDockMode,
+		_layout = "Dock" :: Types.ActionDockLayout,
+		_locked = true,
+		_orientation = "Horizontal" :: Types.ActionDockOrientation,
+		_draggable = true,
+		_showMode = false,
+		_lowercase = true,
+		_buttonHeight = 36,
+		_minButtonWidth = 56,
+		_spacing = 4,
+		_textSize = 11,
+		_fontRole = "Mono" :: Types.FontRole,
+		_accentColor = nil :: Color3?,
+		_hasCustomPosition = false,
+		_floatingPositions = {} :: { [string]: UDim2 },
+		_pinnedCount = 0,
+		_nextOrder = 0,
+		_onPositionChanged = nil :: ((position: UDim2) -> ())?,
+		_onButtonPositionChanged = nil :: ((idx: string, position: UDim2) -> ())?,
+		_unsubscribeInputMode = nil :: (() -> ())?,
+	}
+
+	local function isUDim2Like(value: any): boolean
+		return typeof(value) == "UDim2"
+			or (type(value) == "table" and value.X ~= nil and value.Y ~= nil)
+	end
+
+	local function getTopSafeMargin(): number
+		return math.max(VIEWPORT_MARGIN, Layout.getTopSafeInset() + VIEWPORT_MARGIN)
+	end
+
+	local function isFloatingEditMode(): boolean
+		return ActionDock._layout == "Floating" and not ActionDock._locked and ActionDock._draggable
+	end
+
+	local function getFloatingChipSize(entry: any): Vector2
+		local absSize = entry.chipOuter.AbsoluteSize
+		local width = if absSize ~= nil and absSize.X > 0
+			then math.max(ActionDock._minButtonWidth, absSize.X)
+			else ActionDock._minButtonWidth
+		return Vector2.new(width, ActionDock._buttonHeight)
+	end
+
+	-- Place unpositioned floating buttons in the right thumb zone above Roblox jump controls, wrapping left into columns.
+	local function computeDefaultFloatingPosition(slotIndex: number, viewport: Vector2?): UDim2
+		local stepY = ActionDock._buttonHeight + ActionDock._spacing
+		local topSafe = getTopSafeMargin()
+		local usableH = if viewport ~= nil and viewport.Y > 0
+			then math.max(stepY, viewport.Y - topSafe - 96 - VIEWPORT_MARGIN)
+			else (stepY * 4)
+		local maxRows = math.max(1, math.floor((usableH + ActionDock._spacing) / stepY))
+		local col = math.floor(slotIndex / maxRows)
+		local row = slotIndex % maxRows
+		local colStepX = ActionDock._minButtonWidth + ActionDock._spacing + 8
+		return UDim2.new(
+			1,
+			-(ActionDock._minButtonWidth + 16 + col * colStepX),
+			1,
+			-(96 + (row + 1) * ActionDock._buttonHeight + row * ActionDock._spacing)
+		)
+	end
+
+	local function applyFloatingPosition(entry: any)
+		local chipOuter = entry.chipOuter
+		local viewport = Common.getViewportSize(ActionDock._floatingLayer or chipOuter)
+		local idx = tostring(entry.keyPicker.Idx)
+		local candidate = ActionDock._floatingPositions[idx]
+			or computeDefaultFloatingPosition(entry.slotIndex, viewport)
+		chipOuter.Position = Common.clampFramePosition(
+			chipOuter,
+			candidate,
+			getFloatingChipSize(entry),
+			viewport,
+			VIEWPORT_MARGIN,
+			getTopSafeMargin()
+		)
+	end
+
+	local function getOrderedEntries(): { any }
+		local ordered: { any } = {}
+		for _, entry in Registry.actionDockEntries do
+			table.insert(ordered, entry)
+		end
+		table.sort(ordered, function(left, right)
+			return left.order < right.order
+		end)
+		return ordered
+	end
+
+	local function syncChipMounting()
+		local targetParent: Frame? = if ActionDock._layout == "Floating"
+			then ActionDock._floatingLayer
+			else ActionDock._chipContainer
+		if not targetParent then
+			return
+		end
+		local ordered = getOrderedEntries()
+		for index, entry in ordered do
+			entry.slotIndex = index - 1
+			entry.chipOuter.AnchorPoint = Vector2.zero
+			entry.chipOuter.LayoutOrder = entry.order
+			if entry.chipOuter.Parent ~= targetParent then
+				entry.chipOuter.Parent = targetParent
+			end
+			if ActionDock._layout == "Floating" then
+				applyFloatingPosition(entry)
+			end
+		end
+	end
+
+	local function formatChipText(keyPicker: any): string
+		local rawName = tostring(keyPicker.Text or keyPicker.Idx)
+		local baseText = if ActionDock._lowercase then string.lower(rawName) else rawName
+		if not ActionDock._showMode then
+			return baseText
+		end
+		local rawMode = tostring(keyPicker.Mode or "Toggle")
+		local modeText = if ActionDock._lowercase then string.lower(rawMode) else rawMode
+		return baseText .. " · " .. modeText
+	end
+
+	local function syncDockLayout()
+		local contentLayout = ActionDock._contentLayout
+		local chipLayout = ActionDock._chipLayout
+		local dragHandle = ActionDock._dragHandle
+		local dragDotsLayout = ActionDock._dragDotsLayout
+		local isVertical = ActionDock._orientation == "Vertical"
+
+		if contentLayout then
+			contentLayout.FillDirection = if isVertical
+				then Enum.FillDirection.Vertical
+				else Enum.FillDirection.Horizontal
+		end
+		if chipLayout then
+			chipLayout.FillDirection = if isVertical
+				then Enum.FillDirection.Vertical
+				else Enum.FillDirection.Horizontal
+			chipLayout.Padding = UDim.new(0, ActionDock._spacing)
+		end
+		if dragHandle then
+			dragHandle.Size = if isVertical
+				then UDim2.new(1, 0, 0, 14)
+				else UDim2.fromOffset(14, ActionDock._buttonHeight)
+		end
+		if dragDotsLayout then
+			dragDotsLayout.FillDirection = if isVertical
+				then Enum.FillDirection.Horizontal
+				else Enum.FillDirection.Vertical
+		end
+		if ActionDock._accentRule then
+			Common.applyOptionalColor(ActionDock._accentRule, "BackgroundColor3", ActionDock._accentColor, "AccentPrimary")
+		end
+	end
+
+	local function applyChipStyle(entry: any)
+		entry.chipOuter.Size = UDim2.fromOffset(ActionDock._minButtonWidth, ActionDock._buttonHeight)
+		entry.sizeConstraint.MinSize = Vector2.new(math.max(0, ActionDock._minButtonWidth - 2), 0)
+		entry.label.TextSize = ActionDock._textSize
+		Theme.registerFont(entry.label, ActionDock._fontRole)
+	end
+
+	local function applyChipState(entry: any)
+		local keyPicker = entry.keyPicker
+		local isActive = keyPicker:GetState() == true
+		entry.label.Text = formatChipText(keyPicker)
+
+		if isFloatingEditMode() then
+			Theme.register(entry.chipInner, { BackgroundColor3 = "BgElevated" })
+			Theme.register(entry.chipOuterStroke, { Color = "StatusWarning" })
+			Theme.register(entry.label, { TextColor3 = "TextPrimary" })
+			Theme.register(entry.statusRail, { BackgroundColor3 = "StatusWarning" })
+			return
+		end
+
+		if isActive then
+			Theme.register(entry.chipInner, { BackgroundColor3 = "BgHover" })
+			Theme.register(entry.chipOuterStroke, { Color = "AccentPrimary" })
+			Theme.register(entry.label, { TextColor3 = "TextPrimary" })
+			Common.applyOptionalColor(entry.statusRail, "BackgroundColor3", ActionDock._accentColor, "AccentPrimary")
+		else
+			Theme.register(entry.chipInner, { BackgroundColor3 = "BgElevated" })
+			Theme.register(entry.chipOuterStroke, { Color = "BorderOuter" })
+			Theme.register(entry.label, { TextColor3 = "TextSecondary" })
+			Theme.register(entry.statusRail, { BackgroundColor3 = "BorderStrong" })
+		end
+	end
+
+	local function refreshAllChips()
+		syncDockLayout()
+		for _, entry in Registry.actionDockEntries do
+			applyChipStyle(entry)
+			applyChipState(entry)
+			if ActionDock._layout == "Floating" then
+				applyFloatingPosition(entry)
+			end
+		end
+	end
+
+	local function releaseActiveChipTouch(entry: any)
+		local activeInput = entry.activeInput
+		if activeInput == nil then
+			return
+		end
+		entry.activeInput = nil
+		if Registry.activeTouchReleases[activeInput] ~= nil then
+			Registry.activeTouchReleases[activeInput] = nil
+		end
+		if entry.keyPicker.Mode == "Hold" or entry.keyPicker.Mode == "Keypress" then
+			entry.keyPicker:_triggerEnded()
+		end
+	end
+
+	local function releaseAllActiveTouches()
+		for _, entry in Registry.actionDockEntries do
+			releaseActiveChipTouch(entry)
+		end
+	end
+
+	local function releaseFloatingDrag()
+		local owner = Registry.activeDragOwner
+		if owner == nil then
+			return
+		end
+		for _, entry in Registry.actionDockEntries do
+			if entry.chipOuter == owner then
+				Registry.endDrag(owner)
+				return
+			end
+		end
+	end
+
+	local function startFloatingDrag(entry: any, input: InputObject)
+		local chipOuter = entry.chipOuter
+		local dragStartX = input.Position.X
+		local dragStartY = input.Position.Y
+		local startPosition = chipOuter.Position
+		local idx = tostring(entry.keyPicker.Idx)
+		local dragEnded = false
+
+		Registry.beginDrag(chipOuter, function(pointerX: number, pointerY: number)
+			local candidate = UDim2.new(
+				startPosition.X.Scale,
+				startPosition.X.Offset + (pointerX - dragStartX),
+				startPosition.Y.Scale,
+				startPosition.Y.Offset + (pointerY - dragStartY)
+			)
+			chipOuter.Position = Common.clampFramePosition(
+				chipOuter,
+				candidate,
+				getFloatingChipSize(entry),
+				Common.getViewportSize(ActionDock._floatingLayer or chipOuter),
+				VIEWPORT_MARGIN,
+				getTopSafeMargin()
+			)
+		end, function()
+			if dragEnded or Registry.isUnloaded then
+				return
+			end
+			dragEnded = true
+			local endPosition = chipOuter.Position
+			if not Common.positionsEqual(endPosition, startPosition) then
+				ActionDock._floatingPositions[idx] = endPosition
+				if ActionDock._onButtonPositionChanged ~= nil then
+					ActionDock._onButtonPositionChanged(idx, endPosition)
+				end
+			end
+		end, input)
+	end
+
+	local function destroyChipEntry(keyPicker: any)
+		local entry = Registry.actionDockEntries[keyPicker]
+		if entry == nil then
+			return
+		end
+		Registry.endDrag(entry.chipOuter)
+		Registry.actionDockEntries[keyPicker] = nil
+		ActionDock._pinnedCount = math.max(0, ActionDock._pinnedCount - 1)
+		releaseActiveChipTouch(entry)
+		Theme.unbindSubtree(entry.chipOuter)
+		if entry.chipOuter.Parent ~= nil then
+			entry.chipOuter:Destroy()
+		end
+		if ActionDock._layout == "Floating" then
+			syncChipMounting()
+		end
+	end
+
+	local function createChipEntry(keyPicker: any): any?
+		local targetParent: Frame? = if ActionDock._layout == "Floating"
+			then ActionDock._floatingLayer
+			else ActionDock._chipContainer
+		if not targetParent then
+			return nil
+		end
+
+		ActionDock._nextOrder += 1
+		local chipOuter, chipInner, chipOuterStroke = Common.createLinoriaBox(
+			targetParent,
+			UDim2.fromOffset(ActionDock._minButtonWidth, ActionDock._buttonHeight),
+			nil,
+			"BgElevated",
+			Registry.zLayers.Hud + 6,
+			true,
+			true,
+			0
+		)
+		chipOuter.Name = "ActionChip_" .. tostring(keyPicker.Idx)
+		chipOuter.LayoutOrder = ActionDock._nextOrder
+		chipOuter.AutomaticSize = Enum.AutomaticSize.X
+
+		chipInner.Size = UDim2.new(0, 0, 1, 0)
+		chipInner.AutomaticSize = Enum.AutomaticSize.X
+		chipInner.ClipsDescendants = true
+
+		local statusRail = Theme.create("Frame", {
+			Name = "StatusRail",
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.new(0, 2, 1, 0),
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.Hud + 8,
+			Parent = chipInner,
+		}, {
+			BackgroundColor3 = "BorderStrong",
+		}) :: Frame
+
+		local label = Theme.create("TextLabel", {
+			Name = "ChipLabel",
+			Size = UDim2.new(0, 0, 1, 0),
+			AutomaticSize = Enum.AutomaticSize.X,
+			BackgroundTransparency = 1,
+			Text = "",
+			TextSize = ActionDock._textSize,
+			FontFace = Theme.Fonts[ActionDock._fontRole] or Theme.Fonts.Mono,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			ZIndex = Registry.zLayers.Hud + 8,
+			Parent = chipInner,
+		}, {
+			TextColor3 = "TextSecondary",
+		}, ActionDock._fontRole) :: TextLabel
+		Common.applyTextStroke(label)
+		Common.addPadding(label, 0, 10, 0, 10)
+
+		-- Keep MinButtonWidth on ChipLabel so ChipInner (AutomaticSize.X) stretches edge-to-edge inside ChipOuter's border.
+		local sizeConstraint = Theme.create("UISizeConstraint", {
+			MinSize = Vector2.new(math.max(0, ActionDock._minButtonWidth - 2), 0),
+			Parent = label,
+		}) :: UISizeConstraint
+
+		local hitButton = Theme.create("TextButton", {
+			Name = "ChipButton",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			AutoButtonColor = false,
+			Active = true,
+			Text = "",
+			ZIndex = Registry.zLayers.Hud + 9,
+			Parent = chipInner,
+		}) :: TextButton
+
+		local entry: any = {
+			keyPicker = keyPicker,
+			order = ActionDock._nextOrder,
+			slotIndex = 0,
+			chipOuter = chipOuter,
+			chipInner = chipInner,
+			chipOuterStroke = chipOuterStroke,
+			sizeConstraint = sizeConstraint,
+			statusRail = statusRail,
+			label = label,
+			hitButton = hitButton,
+			activeInput = nil :: InputObject?,
+		}
+
+		hitButton.InputBegan:Connect(function(input)
+			if not Input.isPrimaryPointer(input.UserInputType) then
+				return
+			end
+			if isFloatingEditMode() then
+				startFloatingDrag(entry, input)
+				return
+			end
+			if keyPicker.Mode == "Always" then
+				return
+			end
+			if keyPicker.Mode == "Toggle" then
+				keyPicker:_triggerBegan()
+				return
+			end
+			if entry.activeInput ~= nil and entry.activeInput ~= input then
+				releaseActiveChipTouch(entry)
+			end
+			entry.activeInput = input
+			Registry.activeTouchReleases[input] = function()
+				if entry.activeInput == input then
+					entry.activeInput = nil
+				end
+				keyPicker:_triggerEnded()
+			end
+			keyPicker:_triggerBegan()
+		end)
+
+		Registry.actionDockEntries[keyPicker] = entry
+		ActionDock._pinnedCount += 1
+		applyChipStyle(entry)
+		syncChipMounting()
+		applyChipState(entry)
+		return entry
+	end
+
+	function ActionDock.syncVisibility()
+		local outer = ActionDock._outer
+		if not outer then
+			return
+		end
+		local mode = ActionDock._mode
+		local allowedByMode = (mode == "Always") or (mode == "Auto" and Input.isTouchMode())
+		local hasPinned = ActionDock._pinnedCount > 0
+		outer.Visible = allowedByMode and hasPinned and ActionDock._layout == "Dock"
+		if ActionDock._floatingLayer then
+			ActionDock._floatingLayer.Visible = allowedByMode and hasPinned and ActionDock._layout == "Floating"
+		end
+	end
+
+	function ActionDock.syncKeybind(keyPicker: any)
+		if keyPicker.NoUI or ActionDock._outer == nil or Registry.isUnloaded then
+			return
+		end
+		if keyPicker.Pinned == true then
+			local entry = Registry.actionDockEntries[keyPicker]
+			if entry == nil then
+				createChipEntry(keyPicker)
+			else
+				applyChipState(entry)
+			end
+		else
+			destroyChipEntry(keyPicker)
+		end
+		ActionDock.syncVisibility()
+	end
+
+	function ActionDock.getPinnedIndexes(): { string }
+		local ordered = getOrderedEntries()
+		local indexes: { string } = table.create(#ordered)
+		for index, entry in ordered do
+			indexes[index] = tostring(entry.keyPicker.Idx)
+		end
+		return indexes
+	end
+
+	function ActionDock.setLayout(layout: Types.ActionDockLayout): boolean
+		if layout ~= "Dock" and layout ~= "Floating" then
+			return false
+		end
+		if ActionDock._layout == layout then
+			return true
+		end
+		releaseFloatingDrag()
+		releaseAllActiveTouches()
+		ActionDock._layout = layout
+		syncChipMounting()
+		refreshAllChips()
+		ActionDock.syncVisibility()
+		return true
+	end
+
+	function ActionDock.getLayout(): Types.ActionDockLayout
+		return ActionDock._layout
+	end
+
+	function ActionDock.setLocked(locked: boolean)
+		local nextLocked = locked == true
+		if ActionDock._locked == nextLocked then
+			return
+		end
+		if nextLocked then
+			releaseFloatingDrag()
+		else
+			releaseAllActiveTouches()
+		end
+		ActionDock._locked = nextLocked
+		refreshAllChips()
+	end
+
+	function ActionDock.isLocked(): boolean
+		return ActionDock._locked
+	end
+
+	function ActionDock.setButtonPosition(idx: string, position: UDim2): boolean
+		if type(idx) ~= "string" or idx == "" or not isUDim2Like(position) then
+			return false
+		end
+		ActionDock._floatingPositions[idx] = position
+		if ActionDock._layout == "Floating" then
+			for _, entry in Registry.actionDockEntries do
+				if tostring(entry.keyPicker.Idx) == idx then
+					applyFloatingPosition(entry)
+					ActionDock._floatingPositions[idx] = entry.chipOuter.Position
+					break
+				end
+			end
+		end
+		return true
+	end
+
+	function ActionDock.getButtonPositions(): { [string]: UDim2 }
+		return table.clone(ActionDock._floatingPositions)
+	end
+
+	function ActionDock.resetButtonPositions()
+		releaseFloatingDrag()
+		table.clear(ActionDock._floatingPositions)
+		if ActionDock._layout == "Floating" then
+			syncChipMounting()
+		end
+	end
+
+	function ActionDock.setVisibility(modeOrVisible: boolean | Types.ActionDockMode): boolean
+		local normalized = Common.normalizeVisibilityMode(modeOrVisible)
+		if normalized == nil then
+			return false
+		end
+		ActionDock._mode = normalized
+		ActionDock.syncVisibility()
+		return true
+	end
+
+	function ActionDock.clampToViewport()
+		if ActionDock._layout == "Floating" then
+			for _, entry in Registry.actionDockEntries do
+				applyFloatingPosition(entry)
+			end
+			return
+		end
+		local outer = ActionDock._outer
+		if not outer then
+			return
+		end
+		local candidatePosition = if not ActionDock._hasCustomPosition
+			then UDim2.new(0.5, 0, 1, -68)
+			else outer.Position
+		outer.Position = Common.clampFramePosition(
+			outer,
+			candidatePosition,
+			nil,
+			Common.getViewportSize(outer),
+			VIEWPORT_MARGIN,
+			getTopSafeMargin()
+		)
+	end
+
+	function ActionDock.configure(config: Types.ActionDockConfig)
+		if type(config) ~= "table" then
+			return
+		end
+
+		local chipsDirty = false
+
+		if config.Enabled ~= nil then
+			local normalized = Common.normalizeVisibilityMode(config.Enabled)
+			if normalized ~= nil then
+				ActionDock._mode = normalized
+			end
+		end
+		if config.Layout == "Dock" or config.Layout == "Floating" then
+			if ActionDock._layout ~= config.Layout then
+				releaseFloatingDrag()
+				releaseAllActiveTouches()
+				ActionDock._layout = config.Layout
+				syncChipMounting()
+				chipsDirty = true
+			end
+		end
+		if config.Locked ~= nil then
+			local nextLocked = config.Locked == true
+			if ActionDock._locked ~= nextLocked then
+				if nextLocked then
+					releaseFloatingDrag()
+				else
+					releaseAllActiveTouches()
+				end
+				ActionDock._locked = nextLocked
+				chipsDirty = true
+			end
+		end
+		if config.Orientation == "Horizontal" or config.Orientation == "Vertical" then
+			if ActionDock._orientation ~= config.Orientation then
+				ActionDock._orientation = config.Orientation
+				chipsDirty = true
+			end
+		end
+		if config.Draggable ~= nil then
+			local nextDraggable = config.Draggable == true
+			if ActionDock._draggable ~= nextDraggable then
+				if not nextDraggable then
+					releaseFloatingDrag()
+				end
+				ActionDock._draggable = nextDraggable
+				if ActionDock._layout == "Floating" then
+					chipsDirty = true
+				end
+			end
+		end
+		if config.ShowMode ~= nil then
+			local nextShowMode = config.ShowMode == true
+			if ActionDock._showMode ~= nextShowMode then
+				ActionDock._showMode = nextShowMode
+				chipsDirty = true
+			end
+		end
+		if config.Lowercase ~= nil then
+			local nextLowercase = config.Lowercase == true
+			if ActionDock._lowercase ~= nextLowercase then
+				ActionDock._lowercase = nextLowercase
+				chipsDirty = true
+			end
+		end
+		if Common.isFiniteNumber(config.ButtonHeight) then
+			local clamped = math.clamp(math.round(config.ButtonHeight :: number), 28, 56)
+			if ActionDock._buttonHeight ~= clamped then
+				ActionDock._buttonHeight = clamped
+				chipsDirty = true
+			end
+		end
+		if Common.isFiniteNumber(config.MinButtonWidth) then
+			local clamped = math.clamp(math.round(config.MinButtonWidth :: number), 40, 140)
+			if ActionDock._minButtonWidth ~= clamped then
+				ActionDock._minButtonWidth = clamped
+				chipsDirty = true
+			end
+		end
+		if Common.isFiniteNumber(config.Spacing) then
+			local clamped = math.clamp(math.round(config.Spacing :: number), 2, 12)
+			if ActionDock._spacing ~= clamped then
+				ActionDock._spacing = clamped
+				chipsDirty = true
+			end
+		end
+		if Common.isFiniteNumber(config.TextSize) then
+			local clamped = math.clamp(math.round(config.TextSize :: number), 9, 18)
+			if ActionDock._textSize ~= clamped then
+				ActionDock._textSize = clamped
+				chipsDirty = true
+			end
+		end
+		if config.FontRole ~= nil and Theme.Fonts[config.FontRole] ~= nil then
+			if ActionDock._fontRole ~= config.FontRole then
+				ActionDock._fontRole = config.FontRole
+				chipsDirty = true
+			end
+		end
+		if config.AccentColor ~= nil then
+			ActionDock._accentColor = config.AccentColor
+			chipsDirty = true
+		end
+		if config.OnPositionChanged ~= nil then
+			ActionDock._onPositionChanged = config.OnPositionChanged
+		end
+		if config.OnButtonPositionChanged ~= nil then
+			ActionDock._onButtonPositionChanged = config.OnButtonPositionChanged
+		end
+		if type(config.ButtonPositions) == "table" then
+			for idx, pos in config.ButtonPositions do
+				if type(idx) == "string" and idx ~= "" and isUDim2Like(pos) then
+					ActionDock._floatingPositions[idx] = pos
+				end
+			end
+			if ActionDock._layout == "Floating" then
+				chipsDirty = true
+			end
+		end
+
+		if chipsDirty then
+			refreshAllChips()
+		end
+
+		if config.Position ~= nil and ActionDock._outer then
+			ActionDock._hasCustomPosition = true
+			ActionDock._outer.Position = config.Position
+			ActionDock.clampToViewport()
+		end
+
+		ActionDock.syncVisibility()
+	end
+
+	function ActionDock.init(hudLayer: Frame)
+		if ActionDock._outer ~= nil and ActionDock._outer.Parent ~= nil then
+			return
+		end
+
+		local outer, inner, outerStroke = Common.createLinoriaBox(
+			hudLayer,
+			UDim2.fromOffset(0, 0),
+			UDim2.new(0.5, 0, 1, -68),
+			"BgSidebar",
+			Registry.zLayers.Hud + 5,
+			false,
+			true,
+			0
+		)
+		outer.Name = "ActionDock"
+		outer.AnchorPoint = Vector2.new(0.5, 1)
+		outer.AutomaticSize = Enum.AutomaticSize.XY
+		outer.Visible = false
+		inner.Name = "ActionDockInner"
+		inner.Size = UDim2.fromOffset(0, 0)
+		inner.AutomaticSize = Enum.AutomaticSize.XY
+		inner.ClipsDescendants = true
+		Common.addHudDepth(inner)
+
+		local accentRule = Common.addAccentRule(
+			inner,
+			"AccentRule",
+			UDim2.fromOffset(0, 0),
+			UDim2.new(1, 0, 0, Common.HEADER_RULE_THICKNESS),
+			Registry.zLayers.Hud + 8
+		)
+
+		local contentWrap = Theme.create("Frame", {
+			Name = "DockContent",
+			Size = UDim2.fromOffset(0, 0),
+			AutomaticSize = Enum.AutomaticSize.XY,
+			BackgroundTransparency = 1,
+			ZIndex = Registry.zLayers.Hud + 6,
+			Parent = inner,
+		}) :: Frame
+		Common.addPadding(contentWrap, 6, 6, 6, 6)
+		local contentLayout = Common.addListLayout(contentWrap, 6, Enum.FillDirection.Horizontal)
+		contentLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+		local dragHandle = Theme.create("Frame", {
+			Name = "DragHandle",
+			LayoutOrder = 0,
+			Size = UDim2.fromOffset(14, ActionDock._buttonHeight),
+			BackgroundTransparency = 1,
+			Active = true,
+			ZIndex = Registry.zLayers.Hud + 7,
+			Parent = contentWrap,
+		}) :: Frame
+		local dragDotsLayout = Common.addListLayout(dragHandle, 3, Enum.FillDirection.Vertical)
+		dragDotsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		dragDotsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+		for dotIndex = 1, 3 do
+			Theme.create("Frame", {
+				Name = "GripDot_" .. tostring(dotIndex),
+				LayoutOrder = dotIndex,
+				Size = UDim2.fromOffset(2, 2),
+				BorderSizePixel = 0,
+				ZIndex = Registry.zLayers.Hud + 8,
+				Parent = dragHandle,
+			}, {
+				BackgroundColor3 = "TextMuted",
+			})
+		end
+
+		local chipContainer = Theme.create("Frame", {
+			Name = "ChipContainer",
+			LayoutOrder = 1,
+			Size = UDim2.fromOffset(0, 0),
+			AutomaticSize = Enum.AutomaticSize.XY,
+			BackgroundTransparency = 1,
+			ZIndex = Registry.zLayers.Hud + 6,
+			Parent = contentWrap,
+		}) :: Frame
+		local chipLayout = Common.addListLayout(chipContainer, ActionDock._spacing, Enum.FillDirection.Horizontal)
+		chipLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+		ActionDock._outer = outer
+		ActionDock._inner = inner
+		ActionDock._outerStroke = outerStroke
+		ActionDock._accentRule = accentRule
+		ActionDock._contentWrap = contentWrap
+		ActionDock._contentLayout = contentLayout
+		ActionDock._dragHandle = dragHandle
+		ActionDock._dragDotsLayout = dragDotsLayout
+		ActionDock._chipContainer = chipContainer
+		ActionDock._chipLayout = chipLayout
+
+		local floatingLayer = Theme.create("Frame", {
+			Name = "ActionDockFloating",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Visible = false,
+			ZIndex = Registry.zLayers.Hud + 5,
+			Parent = hudLayer,
+		}) :: Frame
+		ActionDock._floatingLayer = floatingLayer
+
+		Registry.actionDockFrame = outer
+
+		Common.bindHoverHighlight(dragHandle, outerStroke, "AccentPrimary")
+		Common.makeDraggable(dragHandle, outer, function()
+			return ActionDock._draggable
+		end, nil, function()
+			ActionDock._hasCustomPosition = true
+		end, function(position: UDim2)
+			if ActionDock._onPositionChanged ~= nil then
+				ActionDock._onPositionChanged(position)
+			end
+		end)
+
+		ActionDock._unsubscribeInputMode = Input.onModeChanged(function()
+			ActionDock.syncVisibility()
+		end)
+
+		syncDockLayout()
+		ActionDock.syncVisibility()
+	end
+
+	function ActionDock.reset()
+		if ActionDock._unsubscribeInputMode ~= nil then
+			ActionDock._unsubscribeInputMode()
+			ActionDock._unsubscribeInputMode = nil
+		end
+		for keyPicker in table.clone(Registry.actionDockEntries) do
+			destroyChipEntry(keyPicker)
+		end
+		table.clear(Registry.actionDockEntries)
+		table.clear(Registry.activeTouchReleases)
+
+		ActionDock._outer = nil
+		ActionDock._inner = nil
+		ActionDock._outerStroke = nil
+		ActionDock._accentRule = nil
+		ActionDock._contentWrap = nil
+		ActionDock._contentLayout = nil
+		ActionDock._dragHandle = nil
+		ActionDock._dragDotsLayout = nil
+		ActionDock._chipContainer = nil
+		ActionDock._chipLayout = nil
+		ActionDock._floatingLayer = nil
+		ActionDock._mode = "Auto"
+		ActionDock._layout = "Dock"
+		ActionDock._locked = true
+		ActionDock._orientation = "Horizontal"
+		ActionDock._draggable = true
+		ActionDock._showMode = false
+		ActionDock._lowercase = true
+		ActionDock._buttonHeight = 36
+		ActionDock._minButtonWidth = 56
+		ActionDock._spacing = 4
+		ActionDock._textSize = 11
+		ActionDock._fontRole = "Mono"
+		ActionDock._accentColor = nil
+		ActionDock._hasCustomPosition = false
+		table.clear(ActionDock._floatingPositions)
+		ActionDock._pinnedCount = 0
+		ActionDock._nextOrder = 0
+		ActionDock._onPositionChanged = nil
+		ActionDock._onButtonPositionChanged = nil
+		Registry.actionDockFrame = nil
+	end
+
+	return ActionDock
+end
+
 __modules["Components/Widgets/Shared"] = function()
 	local Registry = __require("Core/Registry")
+	local Layout = __require("Core/Layout")
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Common = __require("Components/Common")
@@ -5331,13 +7222,14 @@ __modules["Components/Widgets/Shared"] = function()
 	function Shared.bindAttachmentRowLayout(row: GuiObject, primaryLabel: TextLabel, attachments: Frame): () -> ()
 		local lastRowHeight = -1
 		local function syncLayout()
-			local rowHeight = Common.computeLineHeight(primaryLabel.TextSize, 6, 18)
+			local minRowHeight = Layout.getDensityMetrics().rowMinHeight
+			local rowHeight = Common.computeLineHeight(primaryLabel.TextSize, 6, minRowHeight)
 			if rowHeight == lastRowHeight then
 				return
 			end
 			lastRowHeight = rowHeight
 			row.Size = UDim2.new(1, 0, 0, rowHeight)
-			attachments.Size = UDim2.fromOffset(0, Common.computeLineHeight(primaryLabel.TextSize, 4, 16))
+			attachments.Size = UDim2.fromOffset(0, Common.computeLineHeight(primaryLabel.TextSize, 4, math.max(16, minRowHeight - 2)))
 		end
 		syncLayout()
 		Theme.registerTextLayoutCallback(row, syncLayout)
@@ -5356,7 +7248,7 @@ __modules["Components/Widgets/Shared"] = function()
 		local lastTitleHeight = -1
 		local function syncLayout()
 			local titleHeight = if titleLabel then Common.computeLineHeight(titleLabel.TextSize, 3, 15) else 0
-			local boxHeight = Common.computeLineHeight(resolveBoxTextSize(), 8, 20)
+			local boxHeight = Common.computeLineHeight(resolveBoxTextSize(), 8, Layout.getDensityMetrics().boxMinHeight)
 			local boxY = if titleLabel then titleHeight + 3 else 0
 			local rowHeight = boxY + boxHeight
 
@@ -5389,10 +7281,13 @@ end
 __modules["Components/Widgets/Pickers"] = function()
 	local Services = __require("Core/Services")
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Layout = __require("Core/Layout")
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Serializer = __require("Core/Serializer")
 	local Hud = __require("Containers/Hud")
+	local ActionDock = __require("Containers/ActionDock")
 	local Common = __require("Components/Common")
 	local Shared = __require("Components/Widgets/Shared")
 
@@ -5447,6 +7342,7 @@ __modules["Components/Widgets/Pickers"] = function()
 			Mode = defaultMode,
 			Default = defaultKey,
 			SyncToggleState = config.SyncToggleState == true,
+			Pinned = config.PinToMobile == true,
 			NoUI = config.NoUI == true,
 			Ignore = config.Ignore,
 			Changed = nil,
@@ -5523,6 +7419,7 @@ __modules["Components/Widgets/Pickers"] = function()
 			end
 			currentActive = active == true
 			Hud.updateKeybind(keyPicker)
+			ActionDock.syncKeybind(keyPicker)
 			Registry.notifyDependents(keyPicker)
 		end
 
@@ -5549,6 +7446,7 @@ __modules["Components/Widgets/Pickers"] = function()
 		local function setMode(newMode: string)
 			applyModeTransition(newMode)
 			Hud.updateKeybind(keyPicker)
+			ActionDock.syncKeybind(keyPicker)
 			Registry.notifyDependents(keyPicker)
 			if config.Callback then
 				task.spawn(config.Callback, currentActive)
@@ -5569,6 +7467,7 @@ __modules["Components/Widgets/Pickers"] = function()
 					syncToggleObject:SetValue(currentActive)
 				end
 				Hud.updateKeybind(keyPicker)
+				ActionDock.syncKeybind(keyPicker)
 				Registry.notifyDependents(keyPicker)
 				if config.Callback then
 					task.spawn(config.Callback, currentActive)
@@ -5589,6 +7488,7 @@ __modules["Components/Widgets/Pickers"] = function()
 					syncToggleObject:SetValue(false)
 				end
 				Hud.updateKeybind(keyPicker)
+				ActionDock.syncKeybind(keyPicker)
 				Registry.notifyDependents(keyPicker)
 				if config.Callback then
 					task.spawn(config.Callback, false)
@@ -5597,6 +7497,27 @@ __modules["Components/Widgets/Pickers"] = function()
 		}
 
 		Registry.bindKeyEntry(keyEntry, defaultKey)
+
+		function keyPicker:_triggerBegan()
+			keyEntry.onInputBegan()
+		end
+
+		function keyPicker:_triggerEnded()
+			keyEntry.onInputEnded()
+		end
+
+		function keyPicker:SetPinned(pinned: boolean)
+			local nextPinned = pinned == true
+			if keyPicker.Pinned == nextPinned then
+				return
+			end
+			keyPicker.Pinned = nextPinned
+			ActionDock.syncKeybind(keyPicker)
+		end
+
+		function keyPicker:IsPinned(): boolean
+			return keyPicker.Pinned == true
+		end
 
 		function keyPicker:GetState(): boolean
 			if keyPicker.Mode == "Always" then
@@ -5621,6 +7542,7 @@ __modules["Components/Widgets/Pickers"] = function()
 			Registry.bindKeyEntry(keyEntry, keyPicker.Value)
 			refreshBadgeText()
 			Hud.updateKeybind(keyPicker)
+			ActionDock.syncKeybind(keyPicker)
 			Registry.notifyDependents(keyPicker)
 			if modeChanged and config.Callback then
 				task.spawn(config.Callback, currentActive)
@@ -5660,76 +7582,7 @@ __modules["Components/Widgets/Pickers"] = function()
 			return ok
 		end
 
-		local function openModePopover()
-			if activeModeOuter ~= nil then
-				Shared.dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
-				return
-			end
-
-			Shared.cancelActiveKeyPickerListener()
-
-			local overlayLayer = Registry.overlayLayer
-			if not overlayLayer then
-				return
-			end
-
-			local modeOuter, modeInner = Common.createLinoriaBox(
-				overlayLayer,
-				UDim2.fromOffset(76, 0),
-				nil,
-				"BgCanvas",
-				Registry.zLayers.Popover,
-				false,
-				true
-			)
-			modeOuter.AutomaticSize = Enum.AutomaticSize.Y
-			modeInner.Size = UDim2.fromScale(1, 0)
-			modeInner.AutomaticSize = Enum.AutomaticSize.Y
-			Common.addPadding(modeInner, 2, 2, 2, 2)
-			Common.addListLayout(modeInner, 1)
-
-			local function closePopover()
-				if activeModeOuter == modeOuter then
-					activeModeOuter = nil
-					closeActiveModeMenu = nil
-				end
-				Shared.destroyPopoverFrame(modeOuter)
-			end
-
-			activeModeOuter = modeOuter
-			closeActiveModeMenu = closePopover
-			Overlay.registerPopover(modeOuter, closePopover, pickButton, Enum.UserInputType.MouseButton2)
-
-			local modeOptionHeight = Common.computeLineHeight(Theme.getScaledTextSize(11), 7, 18)
-			for _, modeName in allowedModes do
-				local isSelected = keyPicker.Mode == modeName
-				local optionButton = Theme.create("TextButton", {
-					Size = UDim2.new(1, 0, 0, modeOptionHeight),
-					AutoButtonColor = false,
-					BackgroundTransparency = if isSelected then 0 else 1,
-					Text = string.lower(modeName),
-					TextSize = 11,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					ZIndex = Registry.zLayers.Popover + 2,
-					Parent = modeInner,
-				}, {
-					BackgroundColor3 = "BgElevated",
-					TextColor3 = if isSelected then "AccentPrimary" else "TextSecondary",
-				}, if isSelected then "PrimaryMedium" else "Primary") :: TextButton
-				Common.applyTextStroke(optionButton)
-				Common.addPadding(optionButton, 0, 6, 0, 6)
-
-				optionButton.MouseButton1Click:Connect(function()
-					setMode(modeName)
-					Shared.dismissRegisteredPopover(modeOuter, closePopover)
-				end)
-			end
-
-			Overlay.placeBelowAnchor(modeOuter, pickOuter, 44)
-			Overlay.animatePopoverIn(modeOuter)
-		end
-
-		pickButton.MouseButton1Click:Connect(function()
+		local function enterListeningMode()
 			Overlay.closeActivePopover()
 			Shared.cancelActiveKeyPickerListener()
 			isListening = true
@@ -5743,6 +7596,13 @@ __modules["Components/Widgets/Pickers"] = function()
 					end
 				end,
 				onInput = function(input: InputObject)
+					if input.UserInputType == Enum.UserInputType.Touch then
+						isListening = false
+						Registry.listeningKeyPicker = nil
+						refreshBadgeText()
+						return
+					end
+
 					if input.KeyCode == Enum.KeyCode.Escape then
 						isListening = false
 						Registry.listeningKeyPicker = nil
@@ -5774,11 +7634,132 @@ __modules["Components/Widgets/Pickers"] = function()
 					end
 				end,
 			}
+		end
+
+		local function openModePopover(anchorButton: Enum.UserInputType?, includeTouchActions: boolean?)
+			if activeModeOuter ~= nil then
+				Shared.dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
+				return
+			end
+
+			Shared.cancelActiveKeyPickerListener()
+
+			local overlayLayer = Registry.overlayLayer
+			if not overlayLayer then
+				return
+			end
+
+			local modeOuter, modeInner = Common.createLinoriaBox(
+				overlayLayer,
+				UDim2.fromOffset(if includeTouchActions then 92 else 76, 0),
+				nil,
+				"BgCanvas",
+				Registry.zLayers.Popover,
+				false,
+				true
+			)
+			modeOuter.AutomaticSize = Enum.AutomaticSize.Y
+			modeInner.Size = UDim2.fromScale(1, 0)
+			modeInner.AutomaticSize = Enum.AutomaticSize.Y
+			Common.addPadding(modeInner, 2, 2, 2, 2)
+			Common.addListLayout(modeInner, 1)
+
+			local function closePopover()
+				if activeModeOuter == modeOuter then
+					activeModeOuter = nil
+					closeActiveModeMenu = nil
+				end
+				Shared.destroyPopoverFrame(modeOuter)
+			end
+
+			activeModeOuter = modeOuter
+			closeActiveModeMenu = closePopover
+			Overlay.registerPopover(modeOuter, closePopover, pickButton, anchorButton or Enum.UserInputType.MouseButton2)
+
+			local modeOptionHeight = Common.computeLineHeight(Theme.getScaledTextSize(11), 7, 18)
+			for _, modeName in allowedModes do
+				local isSelected = keyPicker.Mode == modeName
+				local optionButton = Theme.create("TextButton", {
+					Size = UDim2.new(1, 0, 0, modeOptionHeight),
+					AutoButtonColor = false,
+					BackgroundTransparency = if isSelected then 0 else 1,
+					Text = Common.formatText(modeName),
+					TextSize = 11,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					ZIndex = Registry.zLayers.Popover + 2,
+					Parent = modeInner,
+				}, {
+					BackgroundColor3 = "BgElevated",
+					TextColor3 = if isSelected then "AccentPrimary" else "TextSecondary",
+				}, if isSelected then "PrimaryMedium" else "Primary") :: TextButton
+				Common.applyTextStroke(optionButton)
+				Common.addPadding(optionButton, 0, 6, 0, 6)
+
+				optionButton.MouseButton1Click:Connect(function()
+					setMode(modeName)
+					Shared.dismissRegisteredPopover(modeOuter, closePopover)
+				end)
+			end
+
+			if includeTouchActions then
+				Theme.create("Frame", {
+					Size = UDim2.new(1, 0, 0, 1),
+					BorderSizePixel = 0,
+					ZIndex = Registry.zLayers.Popover + 2,
+					Parent = modeInner,
+				}, {
+					BackgroundColor3 = "BorderSubtle",
+				})
+
+				local function addUtilityAction(name: string, labelText: string, onClick: () -> ())
+					local actionButton = Theme.create("TextButton", {
+						Name = name,
+						Size = UDim2.new(1, 0, 0, modeOptionHeight),
+						AutoButtonColor = false,
+						BackgroundTransparency = 1,
+						Text = Common.formatText(labelText),
+						TextSize = 11,
+						TextXAlignment = Enum.TextXAlignment.Left,
+						ZIndex = Registry.zLayers.Popover + 2,
+						Parent = modeInner,
+					}, {
+						TextColor3 = "TextSecondary",
+					}, "Primary") :: TextButton
+					Common.applyTextStroke(actionButton)
+					Common.addPadding(actionButton, 0, 6, 0, 6)
+					actionButton.MouseButton1Click:Connect(function()
+						Shared.dismissRegisteredPopover(modeOuter, closePopover)
+						onClick()
+					end)
+				end
+
+				addUtilityAction("PinAction", if keyPicker.Pinned then "unpin" else "pin to dock", function()
+					keyPicker:SetPinned(not keyPicker.Pinned)
+				end)
+				addUtilityAction("BindKeyAction", "bind key", enterListeningMode)
+				addUtilityAction("ClearKeyAction", "clear", function()
+					keyPicker:SetValue({ "None", keyPicker.Mode })
+				end)
+			end
+
+			Overlay.placeBelowAnchor(modeOuter, pickOuter, 44)
+			Overlay.animatePopoverIn(modeOuter)
+		end
+
+		pickButton.MouseButton1Click:Connect(function()
+			if Input.isTouchMode() then
+				openModePopover(Enum.UserInputType.MouseButton1, true)
+			else
+				enterListeningMode()
+			end
 		end)
 
-		pickButton.MouseButton2Click:Connect(openModePopover)
+		pickButton.MouseButton2Click:Connect(function()
+			openModePopover(Enum.UserInputType.MouseButton2, false)
+		end)
 
 		Hud.registerKeybind(keyPicker)
+		ActionDock.syncKeybind(keyPicker)
 		widgetContext.library.Options[idx] = keyPicker
 		return keyPicker
 	end
@@ -5985,6 +7966,22 @@ __modules["Components/Widgets/Pickers"] = function()
 			return closePopover
 		end
 
+		local function copyCurrentColor()
+			Registry.colorClipboard = colorPicker.Value
+			local hexText = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value))
+			Services.copyToClipboard(hexText)
+			Overlay.notify("color copied", hexText, 2, "Info")
+		end
+
+		local function pasteClipboardColor(): boolean
+			if Registry.colorClipboard then
+				colorPicker:SetValueRGB(Registry.colorClipboard, transparency)
+				return true
+			end
+			Overlay.notify("paste color", "copy a color first", 2, "Info")
+			return false
+		end
+
 		local function openContextMenu()
 			if not beginColorPopover("menu") then
 				return
@@ -6028,6 +8025,9 @@ __modules["Components/Widgets/Pickers"] = function()
 				}) :: TextButton
 				Common.addPadding(actionButton, 0, 6, 0, 6)
 				actionButton.MouseEnter:Connect(function()
+					if not Input.hasHoverPointer() then
+						return
+					end
 					Theme.register(actionButton, { TextColor3 = "AccentPrimary" })
 				end)
 				actionButton.MouseLeave:Connect(function()
@@ -6039,20 +8039,12 @@ __modules["Components/Widgets/Pickers"] = function()
 				end)
 			end
 
-			addAction("copy color", function()
-				Registry.colorClipboard = colorPicker.Value
-				local hexText = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value))
-				Services.copyToClipboard(hexText)
-				Overlay.notify("color copied", hexText, 2, "Info")
-			end)
-
+			addAction("copy color", copyCurrentColor)
 			addAction("paste color", function()
-				if Registry.colorClipboard then
-					colorPicker:SetValueRGB(Registry.colorClipboard, transparency)
-				end
+				pasteClipboardColor()
 			end)
 
-			Overlay.placeBelowAnchor(menuOuter, swatchOuter, 0)
+			Overlay.placeBelowAnchor(menuOuter, swatchOuter, nil)
 			Overlay.animatePopoverIn(menuOuter)
 		end
 
@@ -6072,11 +8064,19 @@ __modules["Components/Widgets/Pickers"] = function()
 				else 0
 			local titleHeight = if hasTitle then Common.computeLineHeight(resolvedTitleSize, 4, 16) else 0
 			local topOffset = if hasTitle then math.max(24, titleHeight + 8) else 6
-			local totalHeight = topOffset + 250
+			local viewportSize = Common.getViewportSize(overlayLayer) or overlayLayer.AbsoluteSize
+			local topSafeMargin = math.max(8, Layout.getTopSafeInset() + 8)
+			local availableHeight = if viewportSize.Y > 0 then (viewportSize.Y - topSafeMargin - 16) else 1000
+			local svSize = math.clamp(availableHeight - topOffset - 74, 110, 200)
+			local pickerWidth = svSize + 30
+			local totalHeight = topOffset + svSize + 74
+			local leftWidth = if svSize == 200 then 98 else math.floor((pickerWidth - 14) * 0.45)
+			local rightWidth = (pickerWidth - 14) - leftWidth
+			local rightX = 4 + leftWidth + 6
 
 			local pickerOuter, pickerInner = Common.createLinoriaBox(
 				overlayLayer,
-				UDim2.fromOffset(230, totalHeight),
+				UDim2.fromOffset(pickerWidth, totalHeight),
 				nil,
 				"BgSurface",
 				Registry.zLayers.Popover,
@@ -6120,7 +8120,7 @@ __modules["Components/Widgets/Pickers"] = function()
 
 			local svOuter, svInner = Common.createLinoriaBox(
 				pickerInner,
-				UDim2.fromOffset(200, 200),
+				UDim2.fromOffset(svSize, svSize),
 				UDim2.fromOffset(4, topOffset),
 				"BgCanvas",
 				Registry.zLayers.Popover + 2,
@@ -6183,8 +8183,8 @@ __modules["Components/Widgets/Pickers"] = function()
 
 			local hueOuter, hueInner = Common.createLinoriaBox(
 				pickerInner,
-				UDim2.fromOffset(16, 200),
-				UDim2.fromOffset(210, topOffset),
+				UDim2.fromOffset(16, svSize),
+				UDim2.fromOffset(svSize + 10, topOffset),
 				"BgCanvas",
 				Registry.zLayers.Popover + 2,
 				false,
@@ -6219,8 +8219,8 @@ __modules["Components/Widgets/Pickers"] = function()
 
 			local alphaOuter, alphaInner = Common.createLinoriaBox(
 				pickerInner,
-				UDim2.fromOffset(222, 14),
-				UDim2.fromOffset(4, topOffset + 204),
+				UDim2.fromOffset(pickerWidth - 8, 14),
+				UDim2.fromOffset(4, topOffset + svSize + 4),
 				"BgElevated",
 				Registry.zLayers.Popover + 2,
 				false,
@@ -6255,8 +8255,8 @@ __modules["Components/Widgets/Pickers"] = function()
 
 			local _, hexInner, hexStroke = Common.createLinoriaBox(
 				pickerInner,
-				UDim2.fromOffset(98, 20),
-				UDim2.fromOffset(4, topOffset + 224),
+				UDim2.fromOffset(leftWidth, 20),
+				UDim2.fromOffset(4, topOffset + svSize + 24),
 				"BgElevated",
 				Registry.zLayers.Popover + 2,
 				true,
@@ -6279,8 +8279,8 @@ __modules["Components/Widgets/Pickers"] = function()
 
 			local _, rgbInner, rgbStroke = Common.createLinoriaBox(
 				pickerInner,
-				UDim2.fromOffset(118, 20),
-				UDim2.fromOffset(108, topOffset + 224),
+				UDim2.fromOffset(rightWidth, 20),
+				UDim2.fromOffset(rightX, topOffset + svSize + 24),
 				"BgElevated",
 				Registry.zLayers.Popover + 2,
 				true,
@@ -6301,6 +8301,36 @@ __modules["Components/Widgets/Pickers"] = function()
 			Common.applyTextStroke(rgbInput)
 			Common.bindHoverHighlight(rgbInput, rgbStroke, "AccentPrimary")
 
+			local function createActionButton(name: string, labelText: string, width: number, xOffset: number): TextButton
+				local _, actionInner, actionStroke = Common.createLinoriaBox(
+					pickerInner,
+					UDim2.fromOffset(width, 20),
+					UDim2.fromOffset(xOffset, topOffset + svSize + 48),
+					"BgElevated",
+					Registry.zLayers.Popover + 2,
+					true,
+					true
+				)
+				local button = Theme.create("TextButton", {
+					Name = name,
+					Size = UDim2.fromScale(1, 1),
+					BackgroundTransparency = 1,
+					AutoButtonColor = false,
+					Text = Common.formatText(labelText),
+					TextSize = 11,
+					ZIndex = Registry.zLayers.Popover + 4,
+					Parent = actionInner,
+				}, {
+					TextColor3 = "TextSecondary",
+				}, "Mono") :: TextButton
+				Common.applyTextStroke(button)
+				Common.bindHoverHighlight(button, actionStroke, "AccentPrimary")
+				return button
+			end
+
+			local copyButton = createActionButton("CopyColorButton", "copy", leftWidth, 4)
+			local pasteButton = createActionButton("PasteColorButton", "paste", rightWidth, rightX)
+
 			local function syncColorTextAndAlphaRail()
 				alphaRail.BackgroundColor3 = colorPicker.Value
 				hexInput.Text = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value))
@@ -6314,6 +8344,13 @@ __modules["Components/Widgets/Pickers"] = function()
 				alphaCursor.Position = UDim2.fromScale(1 - transparency, 0)
 				syncColorTextAndAlphaRail()
 			end
+
+			copyButton.MouseButton1Click:Connect(copyCurrentColor)
+			pasteButton.MouseButton1Click:Connect(function()
+				if pasteClipboardColor() then
+					syncPickerVisuals()
+				end
+			end)
 
 			local function updateSvFromMouse(pointerX: number, pointerY: number)
 				local nextSaturation = math.clamp((pointerX - svOuter.AbsolutePosition.X) / math.max(1, svOuter.AbsoluteSize.X), 0, 1)
@@ -6354,23 +8391,23 @@ __modules["Components/Widgets/Pickers"] = function()
 			end
 
 			svSurface.InputBegan:Connect(function(input)
-				if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				if Input.isPrimaryPointer(input.UserInputType) then
 					updateSvFromMouse(input.Position.X, input.Position.Y)
-					Registry.beginDrag(pickerOuter, updateSvFromMouse)
+					Registry.beginDrag(pickerOuter, updateSvFromMouse, nil, input)
 				end
 			end)
 
 			hueRail.InputBegan:Connect(function(input)
-				if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				if Input.isPrimaryPointer(input.UserInputType) then
 					updateHueFromMouse(input.Position.X, input.Position.Y)
-					Registry.beginDrag(pickerOuter, updateHueFromMouse)
+					Registry.beginDrag(pickerOuter, updateHueFromMouse, nil, input)
 				end
 			end)
 
 			alphaRail.InputBegan:Connect(function(input)
-				if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				if Input.isPrimaryPointer(input.UserInputType) then
 					updateAlphaFromMouse(input.Position.X, input.Position.Y)
-					Registry.beginDrag(pickerOuter, updateAlphaFromMouse)
+					Registry.beginDrag(pickerOuter, updateAlphaFromMouse, nil, input)
 				end
 			end)
 
@@ -6390,7 +8427,7 @@ __modules["Components/Widgets/Pickers"] = function()
 				syncPickerVisuals()
 			end)
 
-			Overlay.placeBelowAnchor(pickerOuter, swatchOuter, 0, totalHeight)
+			Overlay.placeBelowAnchor(pickerOuter, swatchOuter, nil, totalHeight)
 			Overlay.animatePopoverIn(pickerOuter)
 		end
 
@@ -6406,6 +8443,8 @@ end
 
 __modules["Components/Widgets/Controls"] = function()
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Layout = __require("Core/Layout")
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Serializer = __require("Core/Serializer")
@@ -6766,6 +8805,9 @@ __modules["Components/Widgets/Controls"] = function()
 
 		if isPrimary then
 			button.MouseEnter:Connect(function()
+				if not Input.hasHoverPointer() then
+					return
+				end
 				Overlay.tweenTheme(buttonInner, { BackgroundColor3 = "AccentHover" }, 0.09)
 				Overlay.tweenTheme(buttonInnerStroke, { Color = "AccentDark" }, 0.09)
 			end)
@@ -6781,6 +8823,9 @@ __modules["Components/Widgets/Controls"] = function()
 			end)
 		else
 			button.MouseEnter:Connect(function()
+				if not Input.hasHoverPointer() then
+					return
+				end
 				if isFixedRed then
 					Theme.unbindProperty(buttonStroke, "Color")
 					Overlay.tween(buttonStroke, 0.10, { Color = RISKY_RED })
@@ -6893,7 +8938,7 @@ __modules["Components/Widgets/Controls"] = function()
 					maxTextSize = buttonRef.TextSize
 				end
 			end
-			local nextHeight = Common.computeLineHeight(maxTextSize, 8, 20)
+			local nextHeight = Common.computeLineHeight(maxTextSize, 8, Layout.getDensityMetrics().boxMinHeight)
 			if nextHeight == lastButtonRowHeight then
 				return
 			end
@@ -7081,8 +9126,9 @@ __modules["Components/Widgets/Controls"] = function()
 		local lastSliderTitleHeight = -1
 		local function syncSliderLayout()
 			local valueTextSize = math.max(displayLabel.TextSize, editBox.TextSize)
+			local densityMetrics = Layout.getDensityMetrics()
 			if isCompact then
-				local barHeight = Common.computeLineHeight(valueTextSize, 4, 15)
+				local barHeight = Common.computeLineHeight(valueTextSize, 4, densityMetrics.sliderCompactHeight)
 				local rowHeight = barHeight + 2
 				if barHeight ~= lastSliderBarHeight then
 					lastSliderBarHeight = barHeight
@@ -7096,7 +9142,7 @@ __modules["Components/Widgets/Controls"] = function()
 			end
 
 			local titleHeight = Common.computeLineHeight((sliderTitle :: TextLabel).TextSize, 2, 14)
-			local barHeight = Common.computeLineHeight(valueTextSize, 1, 13)
+			local barHeight = Common.computeLineHeight(valueTextSize, 1, densityMetrics.sliderFullHeight)
 			local barY = titleHeight + 3
 			local rowHeight = barY + barHeight + 2
 
@@ -7232,31 +9278,93 @@ __modules["Components/Widgets/Controls"] = function()
 		end)
 		Overlay.bindTooltip(hitButton, config.Tooltip)
 
-		hitButton.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 then
-				isDragging = true
-				Common.tweenBorderToken(sliderStroke, "Color", "AccentPrimary")
-				Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentHover" }, 0.08)
-				Registry.beginDrag(sliderOuter, updateFromPointer, function()
-					isDragging = false
-					if sliderStroke.Parent ~= nil and not isEditing then
-						Common.tweenBorderToken(sliderStroke, "Color", "BorderOuter")
-					end
-					if fill.Parent ~= nil then
-						Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentPrimary" }, 0.12)
-					end
-				end)
-				updateFromPointer(input.Position.X, input.Position.Y)
+		local function openExactEdit()
+			if isEditing then
+				return
 			end
-		end)
-
-		hitButton.MouseButton2Click:Connect(function()
 			isEditing = true
 			Common.tweenBorderToken(sliderStroke, "Color", "AccentPrimary")
 			editBox.Text = tostring(sliderObject.Value)
 			editBox.Visible = true
 			editBox:CaptureFocus()
+		end
+
+		local function restoreSliderVisuals()
+			isDragging = false
+			if sliderStroke.Parent ~= nil and not isEditing then
+				Common.tweenBorderToken(sliderStroke, "Color", "BorderOuter")
+			end
+			if fill.Parent ~= nil then
+				Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentPrimary" }, 0.12)
+			end
+		end
+
+		hitButton.InputBegan:Connect(function(input)
+			if not Input.isPrimaryPointer(input.UserInputType) then
+				return
+			end
+			isDragging = true
+			Common.tweenBorderToken(sliderStroke, "Color", "AccentPrimary")
+			Overlay.tweenTheme(fill, { BackgroundColor3 = "AccentHover" }, 0.08)
+
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				Registry.beginDrag(sliderOuter, updateFromPointer, restoreSliderVisuals, input)
+				updateFromPointer(input.Position.X, input.Position.Y)
+				return
+			end
+
+			-- Touch 3-state FSM: hold stationary for exact TextBox input, drag past threshold to scrub, quick tap to jump.
+			local startX = input.Position.X
+			local startY = input.Position.Y
+			local thresholdSq = Registry.touchDragThreshold * Registry.touchDragThreshold
+			local hasDragged = false
+			local longPressTriggered = false
+			local isGestureActive = true
+			local longPressThread: thread? = nil
+
+			local function cancelLongPress()
+				if longPressThread ~= nil then
+					local threadToCancel = longPressThread
+					longPressThread = nil
+					if threadToCancel ~= coroutine.running() then
+						task.cancel(threadToCancel)
+					end
+				end
+			end
+
+			longPressThread = task.delay(Registry.longPressDuration, function()
+				longPressThread = nil
+				if not isGestureActive or hasDragged or Registry.isUnloaded or sliderOuter.Parent == nil then
+					return
+				end
+				longPressTriggered = true
+				isGestureActive = false
+				Registry.endDrag(sliderOuter, input)
+				openExactEdit()
+			end)
+
+			Registry.beginDrag(sliderOuter, function(pointerX: number, pointerY: number)
+				if not hasDragged then
+					local dx = pointerX - startX
+					local dy = pointerY - startY
+					if dx * dx + dy * dy < thresholdSq then
+						return
+					end
+					hasDragged = true
+					cancelLongPress()
+				end
+				updateFromPointer(pointerX, pointerY)
+			end, function()
+				isGestureActive = false
+				cancelLongPress()
+				if not hasDragged and not longPressTriggered and not isEditing and not Registry.isUnloaded then
+					updateFromPointer(startX, startY)
+				end
+				restoreSliderVisuals()
+			end, input)
 		end)
+
+		hitButton.MouseButton2Click:Connect(openExactEdit)
 
 		editBox.FocusLost:Connect(function()
 			isEditing = false
@@ -7404,6 +9512,9 @@ __modules["Components/Widgets/Controls"] = function()
 
 		Overlay.bindTooltip(box, config.Tooltip)
 		box.MouseEnter:Connect(function()
+			if not Input.hasHoverPointer() then
+				return
+			end
 			Common.tweenBorderToken(inputStroke, "Color", "AccentPrimary")
 		end)
 		box.MouseLeave:Connect(function()
@@ -7461,6 +9572,8 @@ end
 __modules["Components/Widgets/Dropdown"] = function()
 	local Services = __require("Core/Services")
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Layout = __require("Core/Layout")
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Common = __require("Components/Common")
@@ -7978,10 +10091,14 @@ __modules["Components/Widgets/Dropdown"] = function()
 				return
 			end
 
+			local viewportSize = Common.getViewportSize(overlayLayer) or overlayLayer.AbsoluteSize
 			local customMenuWidth: number? = if type(config.MenuWidth) == "number" and config.MenuWidth == config.MenuWidth
 				then math.clamp(math.round(config.MenuWidth), 96, 600)
 				else nil
 			local resolvedMenuWidth = customMenuWidth or math.max(150, dropdownOuter.AbsoluteSize.X)
+			if viewportSize.X > 0 then
+				resolvedMenuWidth = math.min(resolvedMenuWidth, math.max(120, viewportSize.X - 16))
+			end
 
 			local listOuter, listInner = Common.createLinoriaBox(
 				overlayLayer,
@@ -8045,9 +10162,17 @@ __modules["Components/Widgets/Dropdown"] = function()
 			end
 
 			local optionTextSize = Theme.getScaledTextSize(12, if activeFontRole then nil else "Label", activeTextSize)
-			local optionHeight = Common.computeLineHeight(optionTextSize, 8, 20)
+			local densityMetrics = Layout.getDensityMetrics()
+			local optionHeight = Common.computeLineHeight(optionTextSize, 8, densityMetrics.dropdownOptionMinHeight)
 			local function computeScrollHeight(): number
-				return math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
+				local rawHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
+				local layerHeight = viewportSize.Y
+				if layerHeight > 0 then
+					local topSafeMargin = math.max(8, Layout.getTopSafeInset() + 8)
+					local maxAvailable = math.max(optionHeight, layerHeight - filterHeight - topSafeMargin - 24)
+					return math.min(rawHeight, maxAvailable)
+				end
+				return rawHeight
 			end
 
 			-- Host owns list height so the overflow cue can pin to the viewport edge instead of scrolling with the canvas.
@@ -8066,7 +10191,7 @@ __modules["Components/Widgets/Dropdown"] = function()
 				AutomaticCanvasSize = Enum.AutomaticSize.Y,
 				ScrollingDirection = Enum.ScrollingDirection.Y,
 				ElasticBehavior = Enum.ElasticBehavior.Never,
-				ScrollBarThickness = 4,
+				ScrollBarThickness = math.max(4, densityMetrics.scrollBarThickness),
 				ScrollBarImageTransparency = 0.35,
 				BackgroundTransparency = 1,
 				BorderSizePixel = 0,
@@ -8251,6 +10376,9 @@ __modules["Components/Widgets/Dropdown"] = function()
 					}
 
 					optionButton.MouseEnter:Connect(function()
+						if not Input.hasHoverPointer() then
+							return
+						end
 						optionButton.BackgroundTransparency = 0.25
 						Theme.register(optionButton, { BackgroundColor3 = "BgHover" })
 					end)
@@ -8812,6 +10940,7 @@ end
 
 __modules["Containers/Tab"] = function()
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Icons = __require("Core/Icons")
@@ -8981,7 +11110,7 @@ __modules["Containers/Tab"] = function()
 			ZIndex = Registry.zLayers.Base,
 			Parent = columns,
 		}) :: Frame
-		Common.addListLayout(leftColumn, 10)
+		local leftColumnLayout = Common.addListLayout(leftColumn, 10)
 
 		local rightColumn = Theme.create("Frame", {
 			Name = "RightColumn",
@@ -8994,12 +11123,45 @@ __modules["Containers/Tab"] = function()
 			ZIndex = Registry.zLayers.Base,
 			Parent = columns,
 		}) :: Frame
-		Common.addListLayout(rightColumn, 10)
+		local rightColumnLayout = Common.addListLayout(rightColumn, 10)
 
 		local leftOrder = 0
 		local rightOrder = 0
+		local isSingleColumn = false
+		local isCompactNav = false
+		local columnGap = 10
+		local stackLayout: UIListLayout? = nil
 
 		local function updateColumnLayout()
+			local shouldStack = isSingleColumn and leftOrder > 0 and rightOrder > 0
+			if shouldStack then
+				if stackLayout == nil then
+					stackLayout = Theme.create("UIListLayout", {
+						SortOrder = Enum.SortOrder.LayoutOrder,
+						FillDirection = Enum.FillDirection.Vertical,
+						Padding = UDim.new(0, columnGap),
+					}) :: UIListLayout
+				end
+				;(stackLayout :: UIListLayout).Parent = columns
+
+				leftColumn.Visible = true
+				leftColumn.LayoutOrder = 1
+				leftColumn.AnchorPoint = Vector2.new(0, 0)
+				leftColumn.Position = UDim2.fromOffset(1, 0)
+				leftColumn.Size = UDim2.new(1, -2, 0, 0)
+
+				rightColumn.Visible = true
+				rightColumn.LayoutOrder = 2
+				rightColumn.AnchorPoint = Vector2.new(0, 0)
+				rightColumn.Position = UDim2.fromOffset(1, 0)
+				rightColumn.Size = UDim2.new(1, -2, 0, 0)
+				return
+			end
+
+			if stackLayout ~= nil and stackLayout.Parent ~= nil then
+				stackLayout.Parent = nil
+			end
+
 			if leftOrder > 0 and rightOrder == 0 then
 				leftColumn.Visible = true
 				leftColumn.AnchorPoint = Vector2.new(0, 0)
@@ -9050,10 +11212,56 @@ __modules["Containers/Tab"] = function()
 
 		function tabObject:SetTileMetrics(tileHeight: number, iconSize: number)
 			navButton.Size = UDim2.new(1, 0, 0, tileHeight)
-			local effectiveIconSize = if displayTabName == "" then (iconSize + 4) else iconSize
+			local effectiveIconSize = if isCompactNav or displayTabName == "" then (iconSize + 2) else iconSize
 			iconImage.Size = UDim2.fromOffset(effectiveIconSize, effectiveIconSize)
 			glyphLabel.Size = UDim2.fromOffset(effectiveIconSize, effectiveIconSize)
 		end
+
+		function tabObject:SetSingleColumn(enabled: boolean)
+			local nextSingle = enabled == true
+			if isSingleColumn == nextSingle then
+				return
+			end
+			isSingleColumn = nextSingle
+			updateColumnLayout()
+		end
+
+		function tabObject:IsSingleColumn(): boolean
+			return isSingleColumn
+		end
+
+		function tabObject:SetCompactNav(compact: boolean)
+			local nextCompact = compact == true
+			if isCompactNav == nextCompact then
+				return
+			end
+			isCompactNav = nextCompact
+			navTitle.Visible = (not isCompactNav) and (displayTabName ~= "")
+		end
+
+		function tabObject:SetScrollBarThickness(thickness: number)
+			page.ScrollBarThickness = thickness
+		end
+
+		function tabObject:SetColumnGap(gapPixels: number)
+			if columnGap == gapPixels then
+				return
+			end
+			columnGap = gapPixels
+			local pad = UDim.new(0, gapPixels)
+			leftColumnLayout.Padding = pad
+			rightColumnLayout.Padding = pad
+			if stackLayout ~= nil then
+				stackLayout.Padding = pad
+			end
+		end
+
+		table.insert(Registry.unloadCallbacks, function()
+			if stackLayout ~= nil then
+				stackLayout:Destroy()
+				stackLayout = nil
+			end
+		end)
 
 		function tabObject:SetActive(active: boolean)
 			tabObject.IsActive = active
@@ -9144,6 +11352,9 @@ __modules["Containers/Tab"] = function()
 		end
 
 		navButton.MouseEnter:Connect(function()
+			if not Input.hasHoverPointer() then
+				return
+			end
 			if not tabObject.IsActive then
 				navButton.BackgroundTransparency = 0.35
 				Theme.register(navButton, { BackgroundColor3 = "BgHover" })
@@ -9541,11 +11752,12 @@ end
 __modules["Containers/Window/CustomCursor"] = function()
 	local Services = __require("Core/Services")
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
 	local Theme = __require("Core/Theme")
 
 	local CustomCursor = {}
 
-	function CustomCursor.new(screenGui: ScreenGui, initialEnabled: boolean)
+	function CustomCursor.new(screenGui: ScreenGui, initialEnabled: boolean | "Auto")
 		-- Keeps Roblox's cursor unlocked in first-person / LockCenter camera games while the UI is open.
 		local modalButton = Theme.create("TextButton", {
 			Name = "ModalUnlocker",
@@ -9562,7 +11774,8 @@ __modules["Containers/Window/CustomCursor"] = function()
 		}) :: TextButton
 
 		local cursorState = {
-			enabled = initialEnabled,
+			enabled = initialEnabled ~= false,
+			isWindowOpen = false,
 			active = false,
 			hasSavedMouseIcon = false,
 			savedMouseIconEnabled = true,
@@ -9674,9 +11887,11 @@ __modules["Containers/Window/CustomCursor"] = function()
 		local controller = {}
 
 		function controller.sync(isOpen: boolean)
-			modalButton.Modal = isOpen
+			cursorState.isWindowOpen = isOpen == true
+			local isTouch = Input.isTouchMode()
+			modalButton.Modal = cursorState.isWindowOpen and not isTouch
 
-			if not isOpen then
+			if not cursorState.isWindowOpen or isTouch then
 				stopLoop()
 				if cursorState.hasSavedMouseIcon then
 					Services.UserInputService.MouseIconEnabled = cursorState.savedMouseIconEnabled
@@ -9702,14 +11917,21 @@ __modules["Containers/Window/CustomCursor"] = function()
 			end
 		end
 
-		function controller.setEnabled(nextEnabled: boolean, isWindowOpen: boolean)
-			cursorState.enabled = nextEnabled == true
+		function controller.setEnabled(nextEnabled: boolean | "Auto", isWindowOpen: boolean)
+			cursorState.enabled = nextEnabled ~= false
 			if isWindowOpen then
 				controller.sync(true)
 			end
 		end
 
+		local unsubscribeInputMode = Input.onModeChanged(function()
+			if cursorState.isWindowOpen then
+				controller.sync(true)
+			end
+		end)
+
 		table.insert(Registry.unloadCallbacks, function()
+			unsubscribeInputMode()
 			controller.sync(false)
 			Services.destroyDrawing(cursorState.fill)
 			Services.destroyDrawing(cursorState.outline)
@@ -9726,12 +11948,16 @@ end
 __modules["Containers/Window"] = function()
 	local Services = __require("Core/Services")
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Layout = __require("Core/Layout")
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Icons = __require("Core/Icons")
 	local BuiltinBrand = __require("Core/BuiltinBrand")
 	local Common = __require("Components/Common")
 	local Hud = __require("Containers/Hud")
+	local MobileToggle = __require("Containers/MobileToggle")
+	local ActionDock = __require("Containers/ActionDock")
 	local Tab = __require("Containers/Tab")
 	local FlipTransition = __require("Containers/Window/FlipTransition")
 	local CustomCursor = __require("Containers/Window/CustomCursor")
@@ -9835,6 +12061,7 @@ __modules["Containers/Window"] = function()
 		}) :: Frame
 
 		return {
+			sidebar = sidebar,
 			brandHeader = brandHeader,
 			watermarkImage = watermarkImage,
 			sidebarScroll = sidebarScroll,
@@ -10060,6 +12287,97 @@ __modules["Containers/Window"] = function()
 		}, "Mono") :: TextLabel
 		Common.addStroke(shortcutBadge, "BorderSubtle", 1)
 
+		local minimizeButton = Theme.create("TextButton", {
+			Name = "MinimizeWindowButton",
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, 0, 0.5, 0),
+			Size = UDim2.fromOffset(44, 44),
+			BackgroundTransparency = 1,
+			AutoButtonColor = false,
+			Active = true,
+			Text = "",
+			Visible = false,
+			ZIndex = Registry.zLayers.StickyHeader + 2,
+			Parent = topHeader,
+		}) :: TextButton
+
+		local minimizeVisual = Theme.create("Frame", {
+			Name = "MinimizeVisual",
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -14, 0.5, 0),
+			Size = UDim2.fromOffset(26, 26),
+			ZIndex = Registry.zLayers.StickyHeader + 2,
+			Parent = minimizeButton,
+		}, {
+			BackgroundColor3 = "BgSurface",
+		}) :: Frame
+		local minimizeStroke = Common.addStroke(minimizeVisual, "BorderSubtle", 1)
+		Theme.registerSurface(minimizeVisual, { BackgroundTransparency = "SurfaceTransparency" })
+
+		local minimizeBar = Theme.create("Frame", {
+			Name = "MinimizeBar",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			-- Optical downward nudge (+3px) inside 26x26 reads as "minimize down" rather than a minus sign.
+			Position = UDim2.new(0.5, 0, 0.5, 3),
+			Size = UDim2.fromOffset(10, 2),
+			BorderSizePixel = 0,
+			ZIndex = Registry.zLayers.StickyHeader + 3,
+			Parent = minimizeVisual,
+		}, {
+			BackgroundColor3 = "TextSecondary",
+		}) :: Frame
+
+		local isMinimizeHovered = false
+		local isMinimizePressed = false
+
+		local function syncMinimizeVisual()
+			if isMinimizePressed then
+				Theme.register(minimizeVisual, { BackgroundColor3 = "BgHover" })
+				Theme.register(minimizeStroke, { Color = "AccentPrimary" })
+				Theme.register(minimizeBar, { BackgroundColor3 = "AccentPrimary" })
+			elseif isMinimizeHovered then
+				Theme.register(minimizeVisual, { BackgroundColor3 = "BgHover" })
+				Theme.register(minimizeStroke, { Color = "AccentPrimary" })
+				Theme.register(minimizeBar, { BackgroundColor3 = "TextPrimary" })
+			else
+				Theme.register(minimizeVisual, { BackgroundColor3 = "BgSurface" })
+				Theme.register(minimizeStroke, { Color = "BorderSubtle" })
+				Theme.register(minimizeBar, { BackgroundColor3 = "TextSecondary" })
+			end
+		end
+
+		local function resetMinimizeVisual()
+			isMinimizeHovered = false
+			isMinimizePressed = false
+			syncMinimizeVisual()
+		end
+
+		Registry.trackSignal(minimizeButton.MouseEnter:Connect(function()
+			if not Input.hasHoverPointer() then
+				return
+			end
+			isMinimizeHovered = true
+			syncMinimizeVisual()
+		end))
+		Registry.trackSignal(minimizeButton.MouseLeave:Connect(function()
+			isMinimizeHovered = false
+			isMinimizePressed = false
+			syncMinimizeVisual()
+		end))
+		Registry.trackSignal(minimizeButton.InputBegan:Connect(function(input)
+			if Input.isPrimaryPointer(input.UserInputType) then
+				isMinimizePressed = true
+				syncMinimizeVisual()
+			end
+		end))
+		Registry.trackSignal(minimizeButton.InputEnded:Connect(function(input)
+			if Input.isPrimaryPointer(input.UserInputType) then
+				isMinimizePressed = false
+				syncMinimizeVisual()
+			end
+		end))
+		Overlay.bindTooltip(minimizeButton, "Minimize window")
+
 		return {
 			topHeader = topHeader,
 			headerMeta = headerMeta,
@@ -10076,6 +12394,10 @@ __modules["Containers/Window"] = function()
 			searchBox = searchBox,
 			clearButton = clearButton,
 			shortcutBadge = shortcutBadge,
+			minimizeButton = minimizeButton,
+			minimizeVisual = minimizeVisual,
+			minimizeBar = minimizeBar,
+			resetMinimizeVisual = resetMinimizeVisual,
 			searchStroke = searchStroke,
 			searchLensStroke = searchLensStroke,
 		}
@@ -10098,7 +12420,12 @@ __modules["Containers/Window"] = function()
 			defaultSize = rawSize :: Vector2
 		end
 		local minWindowSize = config.MinSize or Vector2.new(math.min(540, math.max(320, defaultSize.X)), math.min(380, math.max(240, defaultSize.Y)))
-		local sidebarWidth = config.SidebarWidth or 86
+		local hasExplicitSidebarWidth = config.SidebarWidth ~= nil
+		local baseSidebarWidth = config.SidebarWidth or 86
+		Layout.updateViewport(initialViewport)
+		local activeSidebarWidth = if not hasExplicitSidebarWidth and Layout.getMode() == "Mobile"
+			then Registry.compactSidebarWidth
+			else baseSidebarWidth
 		local autoScaleEnabled = config.AutoScale ~= false
 		local manualScaleOverride: number? = if type(config.Scale) == "number" and config.Scale == config.Scale
 			then math.clamp(config.Scale, 0.75, 1.75)
@@ -10109,9 +12436,19 @@ __modules["Containers/Window"] = function()
 				return manualScaleOverride
 			end
 			if autoScaleEnabled and viewport ~= nil then
+				if Input.isTouchMode() then
+					return if viewport.X < 360 then 0.9 else 1
+				end
 				return Common.computeResponsiveScale(viewport)
 			end
 			return 1
+		end
+
+		local function getMobileTopSafeInset(): number
+			if Layout.getMode() == "Mobile" and Input.isTouchMode() then
+				return Layout.getTopSafeInset()
+			end
+			return 0
 		end
 
 		local function computeClampedWindowDimensions(
@@ -10125,8 +12462,9 @@ __modules["Containers/Window"] = function()
 			if viewport == nil or viewport.X <= 0 or viewport.Y <= 0 then
 				return Vector2.new(math.max(minWindowSize.X, roundedWidth), math.max(minWindowSize.Y, roundedHeight))
 			end
+			local topSafeInset = getMobileTopSafeInset()
 			local maxLogicalWidth = math.max(240, math.floor((viewport.X - 16) / scale))
-			local maxLogicalHeight = math.max(200, math.floor((viewport.Y - 16) / scale))
+			local maxLogicalHeight = math.max(200, math.floor((viewport.Y - topSafeInset - 16) / scale))
 			local effectiveMinWidth = math.min(minWindowSize.X, maxLogicalWidth)
 			local effectiveMinHeight = math.min(minWindowSize.Y, maxLogicalHeight)
 			return Vector2.new(
@@ -10135,7 +12473,18 @@ __modules["Containers/Window"] = function()
 			)
 		end
 
-		local function computeCenteredPosition(size: Vector2, scale: number): UDim2
+		local function computeCenteredPosition(size: Vector2, scale: number, viewport: Vector2?): UDim2
+			local topSafeInset = getMobileTopSafeInset()
+			if topSafeInset > 0 and viewport ~= nil and viewport.Y > 0 then
+				local renderedH = math.round(size.Y * scale)
+				local safeY = topSafeInset + math.max(8, math.floor((viewport.Y - topSafeInset - renderedH) * 0.5))
+				return UDim2.new(
+					0.5,
+					-math.round((size.X * scale) * 0.5),
+					0,
+					safeY
+				)
+			end
 			return UDim2.new(
 				0.5,
 				-math.round((size.X * scale) * 0.5),
@@ -10162,7 +12511,7 @@ __modules["Containers/Window"] = function()
 		local initialPos = config.Position
 		if initialPos == nil then
 			if config.Center ~= false then
-				initialPos = computeCenteredPosition(currentWindowSize, activeBaseScale)
+				initialPos = computeCenteredPosition(currentWindowSize, activeBaseScale, initialViewport)
 			else
 				initialPos = UDim2.fromOffset(80, 80)
 			end
@@ -10204,21 +12553,23 @@ __modules["Containers/Window"] = function()
 			Parent = mainFrame,
 		}) :: UIScale
 		if initialViewport ~= nil then
+			local topSafeInset = getMobileTopSafeInset()
 			mainFrame.Position = Common.clampFramePosition(
 				mainFrame,
 				initialPos,
 				Vector2.new(currentWindowSize.X * activeBaseScale, currentWindowSize.Y * activeBaseScale),
 				initialViewport,
-				8
+				8,
+				if topSafeInset > 0 then (topSafeInset + 8) else nil
 			)
 		end
 
-		local sidebarParts = buildSidebar(mainFrame, sidebarWidth)
+		local sidebarParts = buildSidebar(mainFrame, activeSidebarWidth)
 
 		local contentArea = Theme.create("Frame", {
 			Name = "ContentArea",
-			Position = UDim2.fromOffset(sidebarWidth, 0),
-			Size = UDim2.new(1, -sidebarWidth, 1, 0),
+			Position = UDim2.fromOffset(activeSidebarWidth, 0),
+			Size = UDim2.new(1, -activeSidebarWidth, 1, 0),
 			BackgroundTransparency = 1,
 			ZIndex = Registry.zLayers.Base,
 			Parent = mainFrame,
@@ -10283,6 +12634,12 @@ __modules["Containers/Window"] = function()
 		local lastPillHeight = -1
 		local lastLeftClearance = -1
 		local userShowPresetPill = config.ShowPresetPill ~= false
+		local rawMinimizeMode = if config.ShowMinimizeButton ~= nil then config.ShowMinimizeButton else config.ShowCloseButton
+		local minimizeButtonMode: "Auto" | "Always" | "Never" = Common.normalizeVisibilityMode(rawMinimizeMode) or "Auto"
+
+		local function shouldShowMinimizeButton(): boolean
+			return minimizeButtonMode == "Always" or (minimizeButtonMode == "Auto" and Input.isTouchMode())
+		end
 
 		local searchState = {
 			visible = config.ShowSearch ~= false,
@@ -10307,6 +12664,10 @@ __modules["Containers/Window"] = function()
 		end
 
 		local function syncChromeMetrics()
+			local showMinimizeNow = shouldShowMinimizeButton()
+			headerParts.minimizeButton.Visible = showMinimizeNow
+			local rightEdgeOffset = if showMinimizeNow then 48 else 14
+
 			local metaHeight = Common.computeLineHeight(
 				math.max(headerParts.breadcrumbLabel.TextSize, headerParts.subtitleLabel.TextSize),
 				2,
@@ -10328,15 +12689,15 @@ __modules["Containers/Window"] = function()
 			local footerHeight = Common.computeLineHeight(footerLabel.TextSize, 12, 22)
 			local isFooterVisible = footerBar.Visible
 
-			local contentWidth = math.max(120, currentWindowSize.X - sidebarWidth)
-			local minTitleWidth = 120
-			local minSearchWidth = 96
+			local contentWidth = math.max(120, currentWindowSize.X - activeSidebarWidth)
+			local minTitleWidth = if contentWidth < 340 then 76 else 120
+			local minSearchWidth = if contentWidth < 340 then 68 else 96
 			local pillWidth = resolvePillWidth()
 			local effectiveSearchWidth = searchState.width
 			local showPillNow = userShowPresetPill
 
 			if searchState.visible then
-				local rightBudget = contentWidth - 14 - minTitleWidth
+				local rightBudget = contentWidth - rightEdgeOffset - minTitleWidth
 				local fullNeeded = searchState.width + (if userShowPresetPill then (pillWidth + 18) else 8)
 				if fullNeeded > rightBudget then
 					if userShowPresetPill and (minSearchWidth + pillWidth + 18 <= rightBudget) then
@@ -10348,18 +12709,19 @@ __modules["Containers/Window"] = function()
 					end
 				end
 			else
-				showPillNow = userShowPresetPill and (pillWidth + 24 <= contentWidth - minTitleWidth)
+				showPillNow = userShowPresetPill and (pillWidth + rightEdgeOffset + 10 <= contentWidth - minTitleWidth)
 			end
 
 			headerParts.searchWrap.Visible = searchState.visible
+			headerParts.searchWrap.Position = UDim2.new(1, -rightEdgeOffset, 0.5, 0)
 			headerParts.searchWrap.Size = UDim2.fromOffset(effectiveSearchWidth, resolvedSearchHeight)
 			headerParts.configStatusPill.Visible = showPillNow
 
-			local pillRightOffset = if searchState.visible then (14 + effectiveSearchWidth + 8) else 14
+			local pillRightOffset = if searchState.visible then (rightEdgeOffset + effectiveSearchWidth + 8) else rightEdgeOffset
 			headerParts.configStatusPill.Position = UDim2.new(1, -pillRightOffset, 0.5, 0)
 
 			local activePillWidth = if showPillNow then pillWidth else 0
-			local computedLeftClearance = 14
+			local computedLeftClearance = rightEdgeOffset
 				+ (if searchState.visible then (effectiveSearchWidth + 8) else 0)
 				+ (if showPillNow then (activePillWidth + 10) else 0)
 			local leftClearance = math.min(computedLeftClearance, math.max(14, contentWidth - 80))
@@ -10403,6 +12765,11 @@ __modules["Containers/Window"] = function()
 		local activeTab: any = nil
 		local currentTileHeight = 58
 		local visibilityNonce = 0
+		local isSingleColumnActive = false
+		local isCompactNavActive = false
+		local initialMetrics = Layout.getDensityMetrics()
+		local activeScrollBarThickness = initialMetrics.scrollBarThickness
+		local activeColumnGap = initialMetrics.columnGap
 
 		local windowObject: any = {
 			MainFrame = mainFrame,
@@ -10481,6 +12848,48 @@ __modules["Containers/Window"] = function()
 			end
 			syncSlidingRail(true)
 		end
+
+		local function syncTabResponsiveState()
+			local isMobileLayout = Layout.getMode() == "Mobile"
+			local nextCompactNav = isMobileLayout and Registry.hideSidebarLabelsOnMobile
+			local contentWidth = math.max(120, currentWindowSize.X - activeSidebarWidth)
+			local nextSingleColumn = Registry.singleColumnBreakpoint > 0 and contentWidth < Registry.singleColumnBreakpoint
+			local densityMetrics = Layout.getDensityMetrics()
+			local nextScrollThickness = densityMetrics.scrollBarThickness
+			local nextColumnGap = densityMetrics.columnGap
+
+			isCompactNavActive = nextCompactNav
+			isSingleColumnActive = nextSingleColumn
+			activeScrollBarThickness = nextScrollThickness
+			activeColumnGap = nextColumnGap
+
+			for _, tabObject in tabs do
+				tabObject:SetCompactNav(nextCompactNav)
+				tabObject:SetSingleColumn(nextSingleColumn)
+				tabObject:SetScrollBarThickness(nextScrollThickness)
+				tabObject:SetColumnGap(nextColumnGap)
+			end
+		end
+
+		local function syncResponsiveSidebarAndTabs()
+			local isMobileLayout = Layout.getMode() == "Mobile"
+			local nextSidebarWidth = if not hasExplicitSidebarWidth and isMobileLayout
+				then Registry.compactSidebarWidth
+				else baseSidebarWidth
+			local sidebarChanged = nextSidebarWidth ~= activeSidebarWidth
+			if sidebarChanged then
+				activeSidebarWidth = nextSidebarWidth
+				sidebarParts.sidebar.Size = UDim2.new(0, activeSidebarWidth, 1, 0)
+				contentArea.Position = UDim2.fromOffset(activeSidebarWidth, 0)
+				contentArea.Size = UDim2.new(1, -activeSidebarWidth, 1, 0)
+			end
+			syncTabResponsiveState()
+			if sidebarChanged then
+				reflowSidebarTabs(true)
+				syncChromeMetrics()
+			end
+		end
+		syncResponsiveSidebarAndTabs()
 
 		local function selectTab(targetTab: any)
 			if activeTab == targetTab then
@@ -10616,7 +13025,7 @@ __modules["Containers/Window"] = function()
 			clearButton.Visible = showClear
 
 			local badgeText = formatShortcutBadgeText()
-			local showBadge = searchState.showShortcutBadge and not isSearchFocused and not hasQuery and badgeText ~= ""
+			local showBadge = searchState.showShortcutBadge and Input.hasHoverPointer() and not isSearchFocused and not hasQuery and badgeText ~= ""
 			shortcutBadge.Text = badgeText
 			local badgeHeight = Common.computeLineHeight(shortcutBadge.TextSize, 7, 16)
 			local badgeWidth = if showBadge
@@ -10635,6 +13044,9 @@ __modules["Containers/Window"] = function()
 		Theme.registerTextLayoutCallback(headerParts.searchWrap, syncSearchControls)
 
 		clearButton.MouseEnter:Connect(function()
+			if not Input.hasHoverPointer() then
+				return
+			end
 			Theme.register(clearButton, { TextColor3 = "AccentPrimary" })
 		end)
 		clearButton.MouseLeave:Connect(function()
@@ -10890,36 +13302,63 @@ __modules["Containers/Window"] = function()
 			if sizeChanged then
 				currentWindowSize = clampedSize
 				mainFrame.Size = UDim2.fromOffset(clampedSize.X, clampedSize.Y)
+				syncTabResponsiveState()
 				reflowSidebarTabs(false)
 				syncChromeMetrics()
 			end
 			if viewport ~= nil then
 				local renderedSize = getRenderedWindowSize()
+				local topSafeInset = getMobileTopSafeInset()
 				local candidatePos = if config.Center ~= false and not hasCustomPosition and not hasUserDragged
-					then computeCenteredPosition(currentWindowSize, activeBaseScale)
+					then computeCenteredPosition(currentWindowSize, activeBaseScale, viewport)
 					else mainFrame.Position
-				mainFrame.Position = Common.clampFramePosition(mainFrame, candidatePos, renderedSize, viewport, 8)
+				mainFrame.Position = Common.clampFramePosition(
+					mainFrame,
+					candidatePos,
+					renderedSize,
+					viewport,
+					8,
+					if topSafeInset > 0 then (topSafeInset + 8) else nil
+				)
 			end
 		end
 
+		local isSyncingViewport = false
 		local function syncViewportLayout(closePopovers: boolean?)
+			if isSyncingViewport then
+				return
+			end
+			isSyncingViewport = true
 			Registry.viewportSize = nil
 			local viewport = Common.getViewportSize(screenGui)
 			Registry.viewportSize = viewport
+			Layout.updateViewport(viewport)
 			local nextScale = resolveBaseScale(viewport)
 			if nextScale ~= activeBaseScale then
 				activeBaseScale = nextScale
 				windowScale.Scale = activeBaseScale
 			end
+			syncResponsiveSidebarAndTabs()
 			applyWindowDimensions(desiredWindowSize.X, desiredWindowSize.Y, false)
 			Hud.clampToViewport()
+			MobileToggle.clampToViewport()
+			ActionDock.clampToViewport()
 			if closePopovers then
 				Overlay.closeActivePopover()
 			end
+			isSyncingViewport = false
 		end
 
 		Registry.trackSignal(screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 			syncViewportLayout(true)
+		end))
+		table.insert(Registry.unloadCallbacks, Input.onModeChanged(function()
+			syncSearchControls()
+			syncChromeMetrics()
+			syncViewportLayout(false)
+		end))
+		table.insert(Registry.unloadCallbacks, Layout.onChanged(function()
+			syncViewportLayout(false)
 		end))
 
 		function windowObject:SetSize(newSize: Vector2)
@@ -10963,13 +13402,16 @@ __modules["Containers/Window"] = function()
 			}) :: Frame
 
 			resizeGrip.MouseEnter:Connect(function()
+				if not Input.hasHoverPointer() then
+					return
+				end
 				Overlay.tweenTheme(gripCornerDot, { BackgroundColor3 = "AccentPrimary" }, 0.10)
 			end)
 			resizeGrip.MouseLeave:Connect(function()
 				Overlay.tweenTheme(gripCornerDot, { BackgroundColor3 = "TextMuted" }, 0.10)
 			end)
 			resizeGrip.InputBegan:Connect(function(input)
-				if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+				if not Input.isPrimaryPointer(input.UserInputType) then
 					return
 				end
 				Overlay.closeActivePopover()
@@ -10983,7 +13425,7 @@ __modules["Containers/Window"] = function()
 						startHeight + (pointerY - dragStartY) / activeBaseScale,
 						true
 					)
-				end)
+				end, nil, input)
 			end)
 		end
 
@@ -11001,11 +13443,23 @@ __modules["Containers/Window"] = function()
 				handleTabVisibilityChanged
 			)
 			table.insert(tabs, newTab)
+			newTab:SetCompactNav(isCompactNavActive)
+			newTab:SetSingleColumn(isSingleColumnActive)
+			newTab:SetScrollBarThickness(activeScrollBarThickness)
+			newTab:SetColumnGap(activeColumnGap)
 			reflowSidebarTabs(true)
 			if #tabs == 1 then
 				selectTab(newTab)
 			end
 			return newTab
+		end
+
+		function windowObject:IsSingleColumn(): boolean
+			return isSingleColumnActive
+		end
+
+		function windowObject:GetSidebarWidth(): number
+			return activeSidebarWidth
 		end
 
 		function windowObject:AddSection(sectionName: string)
@@ -11071,7 +13525,7 @@ __modules["Containers/Window"] = function()
 		local flipTransition = FlipTransition.new(
 			screenGui,
 			mainFrame,
-			sidebarWidth,
+			activeSidebarWidth,
 			windowObject.IsOpen,
 			config.FlipAnimation ~= false,
 			function()
@@ -11092,15 +13546,26 @@ __modules["Containers/Window"] = function()
 			end)
 		end
 
-		local customCursor = CustomCursor.new(screenGui, config.CustomCursor ~= false)
+		local customCursorEnabled: boolean | "Auto" = if config.CustomCursor ~= nil then config.CustomCursor else true
+		local customCursor = CustomCursor.new(screenGui, customCursorEnabled)
 
-		function windowObject:SetCustomCursor(enabled: boolean)
+		function windowObject:SetCustomCursor(enabled: boolean | "Auto")
 			customCursor.setEnabled(enabled, windowObject.IsOpen)
 		end
 
 		local function isVisibilityNonceCurrent(nonce: number): boolean
 			return visibilityNonce == nonce
 		end
+
+		function windowObject:SetMinimizeButtonMode(mode: boolean | "Auto")
+			local normalized = Common.normalizeVisibilityMode(mode)
+			if normalized == nil then
+				return
+			end
+			minimizeButtonMode = normalized
+			syncChromeMetrics()
+		end
+		windowObject.SetCloseButtonMode = windowObject.SetMinimizeButtonMode
 
 		function windowObject:SetVisible(visible: boolean)
 			local nextOpen = visible == true
@@ -11109,6 +13574,7 @@ __modules["Containers/Window"] = function()
 			local activeNonce = visibilityNonce
 			flipTransition.cancel()
 			Hud.syncKeybindVisibility()
+			MobileToggle.syncWindowState(nextOpen)
 			syncBlurEffect()
 			customCursor.sync(nextOpen)
 
@@ -11167,8 +13633,15 @@ __modules["Containers/Window"] = function()
 			end
 		end
 
+		Registry.trackSignal(headerParts.minimizeButton.MouseButton1Click:Connect(function()
+			headerParts.resetMinimizeVisual()
+			windowObject:SetVisible(false)
+		end))
+
 		if windowObject.IsOpen then
 			windowObject:SetVisible(true)
+		else
+			MobileToggle.syncWindowState(false)
 		end
 
 		return windowObject
@@ -13690,12 +16163,16 @@ end
 __modules["Init"] = function()
 	local Services = __require("Core/Services")
 	local Registry = __require("Core/Registry")
+	local Input = __require("Core/Input")
+	local Layout = __require("Core/Layout")
 	local Theme = __require("Core/Theme")
 	local Overlay = __require("Core/Overlay")
 	local Icons = __require("Core/Icons")
 	local Common = __require("Components/Common")
 	local Window = __require("Containers/Window")
 	local Hud = __require("Containers/Hud")
+	local MobileToggle = __require("Containers/MobileToggle")
+	local ActionDock = __require("Containers/ActionDock")
 	local Loader = __require("Containers/Loader")
 	local SaveManager = __require("Addons/SaveManager")
 	local ThemeManager = __require("Addons/ThemeManager")
@@ -13708,6 +16185,8 @@ __modules["Init"] = function()
 		ActiveWindow = nil :: any,
 		WatermarkFrame = nil :: Frame?,
 		KeybindFrame = nil :: Frame?,
+		MobileToggleFrame = nil :: Frame?,
+		ActionDockFrame = nil :: Frame?,
 		SaveManager = SaveManager,
 		ThemeManager = ThemeManager,
 	}
@@ -13744,8 +16223,12 @@ __modules["Init"] = function()
 		Overlay.init(screenGui)
 		if Registry.hudLayer then
 			Hud.init(Registry.hudLayer)
+			MobileToggle.init(Registry.hudLayer)
+			ActionDock.init(Registry.hudLayer)
 			Library.WatermarkFrame = Registry.watermarkFrame
 			Library.KeybindFrame = Registry.keybindFrame
+			Library.MobileToggleFrame = Registry.mobileToggleFrame
+			Library.ActionDockFrame = Registry.actionDockFrame
 		end
 		return screenGui
 	end
@@ -13786,6 +16269,42 @@ __modules["Init"] = function()
 			Overlay.setNotificationPosition(windowConfig.NotificationPosition)
 		end
 		local screenGui = ensureScreenGui()
+		if windowConfig.InputMode ~= nil then
+			Input.setMode(windowConfig.InputMode)
+		end
+		if windowConfig.LongPressDuration ~= nil then
+			Input.setLongPressDuration(windowConfig.LongPressDuration)
+		end
+		if windowConfig.TouchDragThreshold ~= nil then
+			Input.setTouchDragThreshold(windowConfig.TouchDragThreshold)
+		end
+		if windowConfig.Responsive ~= nil then
+			Layout.configure(windowConfig.Responsive)
+		end
+		if windowConfig.LayoutMode ~= nil then
+			Layout.setMode(windowConfig.LayoutMode)
+		end
+		if windowConfig.Density ~= nil then
+			Layout.setDensity(windowConfig.Density)
+		end
+		if windowConfig.MobileToggle ~= nil then
+			if type(windowConfig.MobileToggle) == "table" then
+				MobileToggle.configure(windowConfig.MobileToggle)
+			else
+				MobileToggle.setVisibility(windowConfig.MobileToggle)
+			end
+		else
+			MobileToggle.syncVisibility()
+		end
+		if windowConfig.ActionDock ~= nil then
+			if type(windowConfig.ActionDock) == "table" then
+				ActionDock.configure(windowConfig.ActionDock)
+			else
+				ActionDock.setVisibility(windowConfig.ActionDock)
+			end
+		else
+			ActionDock.syncVisibility()
+		end
 		local window = Window.new(self, screenGui, windowConfig)
 		self.ActiveWindow = window
 		Registry.mainWindow = window
@@ -13850,6 +16369,60 @@ __modules["Init"] = function()
 
 	function Library:SetToggleKey(keyCode: Enum.KeyCode)
 		Registry.toggleKey = keyCode
+	end
+
+	function Library:SetInputMode(mode: Types.InputMode): boolean
+		return Input.setMode(mode)
+	end
+
+	function Library:GetInputMode(): Types.ResolvedInputMode
+		return Input.getMode()
+	end
+
+	function Library:GetInputModePreference(): Types.InputMode
+		return Input.getModePreference()
+	end
+
+	function Library:IsTouchInput(): boolean
+		return Input.isTouchMode()
+	end
+
+	function Library:OnInputModeChanged(callback: (mode: Types.ResolvedInputMode) -> ()): () -> ()
+		return Input.onModeChanged(callback)
+	end
+
+	function Library:SetLongPressDuration(seconds: number): boolean
+		return Input.setLongPressDuration(seconds)
+	end
+
+	function Library:SetTouchDragThreshold(pixels: number): boolean
+		return Input.setTouchDragThreshold(pixels)
+	end
+
+	function Library:SetLayoutMode(mode: Types.LayoutMode): boolean
+		return Layout.setMode(mode)
+	end
+
+	function Library:GetLayoutMode(): Types.ResolvedLayoutMode
+		return Layout.getMode()
+	end
+
+	function Library:SetDensity(mode: Types.DensityMode): boolean
+		return Layout.setDensity(mode)
+	end
+
+	function Library:GetDensity(): Types.ResolvedDensityMode
+		return Layout.getDensity()
+	end
+
+	function Library:SetResponsiveConfig(config: Types.ResponsiveConfig)
+		Layout.configure(config)
+	end
+
+	function Library:OnLayoutChanged(
+		callback: (layout: Types.ResolvedLayoutMode, density: Types.ResolvedDensityMode) -> ()
+	): () -> ()
+		return Layout.onChanged(callback)
 	end
 
 	function Library:SetIconFolder(folderPath: string)
@@ -13943,6 +16516,70 @@ __modules["Init"] = function()
 		Hud.configureKeybindList(config)
 	end
 
+	function Library:SetMobileToggleConfig(config: Types.MobileToggleConfig)
+		ensureScreenGui()
+		MobileToggle.configure(config)
+	end
+
+	function Library:SetMobileToggleVisibility(modeOrVisible: boolean | Types.MobileToggleMode): boolean
+		ensureScreenGui()
+		return MobileToggle.setVisibility(modeOrVisible)
+	end
+
+	function Library:GetMobileToggleFrame(): Frame?
+		return Registry.mobileToggleFrame
+	end
+
+	function Library:SetActionDockConfig(config: Types.ActionDockConfig)
+		ensureScreenGui()
+		ActionDock.configure(config)
+	end
+
+	function Library:SetActionDockVisibility(modeOrVisible: boolean | Types.ActionDockMode): boolean
+		ensureScreenGui()
+		return ActionDock.setVisibility(modeOrVisible)
+	end
+
+	function Library:GetActionDockFrame(): Frame?
+		return Registry.actionDockFrame
+	end
+
+	function Library:GetPinnedActions(): { string }
+		return ActionDock.getPinnedIndexes()
+	end
+
+	function Library:SetActionDockLayout(layout: Types.ActionDockLayout): boolean
+		ensureScreenGui()
+		return ActionDock.setLayout(layout)
+	end
+
+	function Library:GetActionDockLayout(): Types.ActionDockLayout
+		return ActionDock.getLayout()
+	end
+
+	function Library:SetActionDockLocked(locked: boolean)
+		ensureScreenGui()
+		ActionDock.setLocked(locked)
+	end
+
+	function Library:IsActionDockLocked(): boolean
+		return ActionDock.isLocked()
+	end
+
+	function Library:SetActionButtonPosition(idx: string, position: UDim2): boolean
+		ensureScreenGui()
+		return ActionDock.setButtonPosition(idx, position)
+	end
+
+	function Library:GetActionButtonPositions(): { [string]: UDim2 }
+		return ActionDock.getButtonPositions()
+	end
+
+	function Library:ResetActionButtonPositions()
+		ensureScreenGui()
+		ActionDock.resetButtonPositions()
+	end
+
 	function Library:ClampFramePosition(
 		targetFrame: GuiObject,
 		position: UDim2,
@@ -14019,6 +16656,10 @@ __modules["Init"] = function()
 			Registry.listeningKeyPicker.cancel()
 		end
 		Registry.endDrag(nil)
+		for inputObj, releaseFn in table.clone(Registry.activeTouchReleases) do
+			Registry.activeTouchReleases[inputObj] = nil
+			pcall(releaseFn)
+		end
 		Registry.onSearchShortcut = nil
 		Registry.searchShortcutKey = Enum.KeyCode.K
 		Registry.searchShortcutModifier = Enum.KeyCode.LeftControl
@@ -14027,7 +16668,11 @@ __modules["Init"] = function()
 		Registry.colorClipboard = nil
 		Registry.viewportSize = nil
 		Services.reset()
+		Input.reset()
+		Layout.reset()
 		Hud.reset()
+		MobileToggle.reset()
+		ActionDock.reset()
 		Registry.disconnectAllSignals()
 
 		if Registry.screenGui then
@@ -14047,10 +16692,14 @@ __modules["Init"] = function()
 		Registry.toastLayer = nil
 		Registry.watermarkFrame = nil
 		Registry.keybindFrame = nil
+		Registry.mobileToggleFrame = nil
+		Registry.actionDockFrame = nil
 		Registry.mainWindow = nil
 		self.ActiveWindow = nil
 		self.WatermarkFrame = nil
 		self.KeybindFrame = nil
+		self.MobileToggleFrame = nil
+		self.ActionDockFrame = nil
 		Registry.isPlayerWatcherBound = false
 		Registry.isTeamWatcherBound = false
 		Registry.activeToastHead = 1
