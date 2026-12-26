@@ -669,7 +669,8 @@ __modules["Core/Input"] = function()
 
 	local function resolveDetectedMode(): Types.ResolvedInputMode
 		local userInput = Services.UserInputService
-		if userInput.TouchEnabled == true and userInput.MouseEnabled ~= true then
+		-- Treat touch devices lacking a hardware keyboard (e.g., Android/emulators reporting MouseEnabled) as Touch immediately.
+		if userInput.TouchEnabled == true and (userInput.MouseEnabled ~= true or userInput.KeyboardEnabled == false) then
 			return "Touch"
 		end
 		return "Desktop"
