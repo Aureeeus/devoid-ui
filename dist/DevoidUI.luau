@@ -5704,7 +5704,6 @@ __modules["Containers/MobileToggle"] = function()
 		_inner = nil :: Frame?,
 		_outerStroke = nil :: UIStroke?,
 		_accentRule = nil :: Frame?,
-		_statusDot = nil :: Frame?,
 		_icon = nil :: ImageLabel?,
 		_label = nil :: TextLabel?,
 		_hitButton = nil :: TextButton?,
@@ -5722,8 +5721,6 @@ __modules["Containers/MobileToggle"] = function()
 		_snapToEdge = false,
 		_hideWhenOpen = false,
 		_lowercase = true,
-		_showDot = true,
-		_dotColor = nil :: Color3?,
 		_accentColor = nil :: Color3?,
 		_iconColor = nil :: Color3?,
 		_isWindowOpen = false,
@@ -5766,16 +5763,6 @@ __modules["Containers/MobileToggle"] = function()
 		if accentRule then
 			Common.applyOptionalColor(accentRule, "BackgroundColor3", MobileToggle._accentColor, "AccentPrimary")
 			accentRule.BackgroundTransparency = if isOpen then 0 else 0.45
-		end
-
-		local statusDot = MobileToggle._statusDot
-		if statusDot then
-			statusDot.Visible = MobileToggle._showDot
-			if isOpen then
-				Common.applyOptionalColor(statusDot, "BackgroundColor3", MobileToggle._dotColor, "AccentPrimary")
-			else
-				Theme.register(statusDot, { BackgroundColor3 = "TextMuted" })
-			end
 		end
 	end
 
@@ -6056,12 +6043,6 @@ __modules["Containers/MobileToggle"] = function()
 		if config.HideWhenOpen ~= nil then
 			MobileToggle._hideWhenOpen = config.HideWhenOpen == true
 		end
-		if config.ShowDot ~= nil then
-			MobileToggle._showDot = config.ShowDot == true
-		end
-		if config.DotColor ~= nil then
-			MobileToggle._dotColor = config.DotColor
-		end
 		if config.AccentColor ~= nil then
 			MobileToggle._accentColor = config.AccentColor
 		end
@@ -6131,19 +6112,6 @@ __modules["Containers/MobileToggle"] = function()
 			Registry.zLayers.Hud + 8
 		)
 
-		local statusDot = Theme.create("Frame", {
-			Name = "StatusDot",
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -5, 0, 5),
-			Size = UDim2.fromOffset(5, 5),
-			BorderSizePixel = 0,
-			ZIndex = Registry.zLayers.Hud + 8,
-			Parent = inner,
-		}, {
-			BackgroundColor3 = "TextMuted",
-		}) :: Frame
-		Common.addCorner(statusDot, 3)
-
 		local contentRow = Theme.create("Frame", {
 			Name = "ContentRow",
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -6203,7 +6171,6 @@ __modules["Containers/MobileToggle"] = function()
 		MobileToggle._inner = inner
 		MobileToggle._outerStroke = outerStroke
 		MobileToggle._accentRule = accentRule
-		MobileToggle._statusDot = statusDot
 		MobileToggle._icon = icon
 		MobileToggle._label = label
 		MobileToggle._hitButton = hitButton
@@ -6305,7 +6272,6 @@ __modules["Containers/MobileToggle"] = function()
 		MobileToggle._inner = nil
 		MobileToggle._outerStroke = nil
 		MobileToggle._accentRule = nil
-		MobileToggle._statusDot = nil
 		MobileToggle._icon = nil
 		MobileToggle._label = nil
 		MobileToggle._hitButton = nil
@@ -6323,8 +6289,6 @@ __modules["Containers/MobileToggle"] = function()
 		MobileToggle._snapToEdge = false
 		MobileToggle._hideWhenOpen = false
 		MobileToggle._lowercase = true
-		MobileToggle._showDot = true
-		MobileToggle._dotColor = nil
 		MobileToggle._accentColor = nil
 		MobileToggle._iconColor = nil
 		MobileToggle._isWindowOpen = false
