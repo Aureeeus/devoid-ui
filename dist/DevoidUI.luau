@@ -5731,6 +5731,8 @@ __modules["Containers/MobileToggle"] = function()
 		_onPositionChanged = nil :: ((position: UDim2) -> ())?,
 		_onToggle = nil :: ((isOpen: boolean) -> ())?,
 		_unsubscribeInputMode = nil :: (() -> ())?,
+		_lastHiddenWhileOpen = false,
+		_stateListeners = {} :: { [() -> ()]: boolean },
 	}
 
 	local function getTopSafeMargin(): number
@@ -5937,6 +5939,36 @@ __modules["Containers/MobileToggle"] = function()
 		MobileToggle.syncVisibility()
 	end
 
+	function MobileToggle.isHiddenWhileOpen(): boolean
+		return MobileToggle._hideWhenOpen == true or MobileToggle._mode == "Never"
+	end
+
+	function MobileToggle.onStateChanged(callback: () -> ()): () -> ()
+		MobileToggle._stateListeners[callback] = true
+		return function()
+			MobileToggle._stateListeners[callback] = nil
+		end
+	end
+
+	local function notifyHiddenWhileOpenIfChanged()
+		local nextHidden = MobileToggle.isHiddenWhileOpen()
+		if nextHidden == MobileToggle._lastHiddenWhileOpen then
+			return
+		end
+		MobileToggle._lastHiddenWhileOpen = nextHidden
+		if Registry.isUnloaded then
+			return
+		end
+		for listener in table.clone(MobileToggle._stateListeners) do
+			if Registry.isUnloaded then
+				break
+			end
+			if MobileToggle._stateListeners[listener] then
+				listener()
+			end
+		end
+	end
+
 	function MobileToggle.setVisibility(modeOrVisible: boolean | Types.MobileToggleMode): boolean
 		local normalized = Common.normalizeVisibilityMode(modeOrVisible)
 		if normalized == nil then
@@ -5944,6 +5976,7 @@ __modules["Containers/MobileToggle"] = function()
 		end
 		MobileToggle._mode = normalized
 		MobileToggle.syncVisibility()
+		notifyHiddenWhileOpenIfChanged()
 		return true
 	end
 
@@ -6065,6 +6098,7 @@ __modules["Containers/MobileToggle"] = function()
 		end
 
 		MobileToggle.syncVisibility()
+		notifyHiddenWhileOpenIfChanged()
 	end
 
 	function MobileToggle.init(hudLayer: Frame)
@@ -6259,6 +6293,7 @@ __modules["Containers/MobileToggle"] = function()
 			MobileToggle.clampToViewport()
 		end
 		MobileToggle.syncVisibility()
+		notifyHiddenWhileOpenIfChanged()
 	end
 
 	function MobileToggle.reset()
@@ -6296,6 +6331,8 @@ __modules["Containers/MobileToggle"] = function()
 		MobileToggle._hasCustomPosition = false
 		MobileToggle._onPositionChanged = nil
 		MobileToggle._onToggle = nil
+		MobileToggle._lastHiddenWhileOpen = false
+		table.clear(MobileToggle._stateListeners)
 		Registry.mobileToggleFrame = nil
 	end
 
@@ -12701,7 +12738,12 @@ __modules["Containers/Window"] = function()
 		local minimizeButtonMode: "Auto" | "Always" | "Never" = Common.normalizeVisibilityMode(rawMinimizeMode) or "Auto"
 
 		local function shouldShowMinimizeButton(): boolean
-			return minimizeButtonMode == "Always" or (minimizeButtonMode == "Auto" and Input.isTouchMode())
+			if minimizeButtonMode == "Always" then
+				return true
+			elseif minimizeButtonMode == "Never" then
+				return false
+			end
+			return Input.isTouchMode() and MobileToggle.isHiddenWhileOpen()
 		end
 
 		local searchState = {
@@ -13419,6 +13461,9 @@ __modules["Containers/Window"] = function()
 			syncSearchControls()
 			syncChromeMetrics()
 			syncViewportLayout(false)
+		end))
+		table.insert(Registry.unloadCallbacks, MobileToggle.onStateChanged(function()
+			syncChromeMetrics()
 		end))
 		table.insert(Registry.unloadCallbacks, Layout.onChanged(function()
 			syncViewportLayout(false)
