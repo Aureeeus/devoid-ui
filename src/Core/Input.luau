@@ -77,6 +77,11 @@ function Input.getFocusedTextBox(): TextBox?
 	return nil
 end
 
+function Input.releaseTextBoxFocus(textBox: TextBox)
+	local target = textBox :: any
+	pcall(target.ReleaseFocus, target)
+end
+
 function Input.isDismissPointer(inputType: Enum.UserInputType?): boolean
 	return inputType ~= nil and DISMISS_POINTER_TYPES[inputType] == true
 end

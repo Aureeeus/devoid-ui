@@ -21,6 +21,12 @@ export type ActivePopover = {
 	close: () -> (),
 	lastInternalInput: InputObject?,
 	inputConn: RBXScriptConnection?,
+	focusedTextBox: TextBox?,
+	hadTextBoxFocus: boolean?,
+	keyboardViewportWidth: number?,
+	dismissedKeyboardThisFrame: boolean?,
+	handlingTouchUnfocus: boolean?,
+	blurResetHandle: thread?,
 }
 
 export type ListeningKeyPicker = {
