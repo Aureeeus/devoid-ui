@@ -390,6 +390,8 @@ env.task = {
 
 local guidCounter = 0
 local lastClipboardText = ""
+local focusedTextBox: any = nil
+local mockGuiInset = { X = 0, Y = 0 }
 local mockPlayers = { { Name = "LocalTester" } }
 local serviceInstances: { [string]: any } = {
 	Players = {
@@ -412,11 +414,12 @@ local serviceInstances: { [string]: any } = {
 		InputEnded = makeSignal(),
 		LastInputTypeChanged = makeSignal(),
 		IsKeyDown = function() return false end,
+		GetFocusedTextBox = function() return focusedTextBox end,
 		GetMouseLocation = function() return { X = 120, Y = 240 } end,
 	},
 	GuiService = {
 		GetGuiInset = function()
-			return { X = 0, Y = 0 }, { X = 0, Y = 0 }
+			return { X = mockGuiInset.X, Y = mockGuiInset.Y }, { X = mockGuiInset.X, Y = mockGuiInset.Y }
 		end,
 	},
 	TweenService = {
@@ -515,6 +518,8 @@ local function resetEnvForTest(touchEnabled: boolean, mouseEnabled: boolean, key
 	table.clear(createdDrawings)
 	table.clear(activeSignals)
 	lastClipboardText = ""
+	focusedTextBox = nil
+	mockGuiInset = { X = 0, Y = 0 }
 	serviceInstances.UserInputService.InputBegan:Clear()
 	serviceInstances.UserInputService.InputChanged:Clear()
 	serviceInstances.UserInputService.InputEnded:Clear()
@@ -1032,6 +1037,153 @@ describe("Phase 1: CustomCursor, Modal, Hover Suppression & Unload Cleanup", fun
 		assertEqual(Library2:GetInputMode(), "Desktop", "Re-init after Unload should reflect fresh Desktop environment")
 		assertEqual(Library2:GetInputModePreference(), "Auto", "Re-init after Unload should reset preference to Auto")
 		Library2:Unload()
+	end)
+end)
+
+describe("Phase 1: Mobile Soft-Keyboard & Popover TextBox Focus Retention", function()
+	test("keeps searchable Dropdown open across GuiInset Touch hits, soft-keyboard Viewport resize, and virtual Keyboard events", function()
+		resetEnvForTest(true, false, false)
+		mockGuiInset = { X = 0, Y = 58 }
+		local Library = loadDevoidBundle(env)
+		local window = Library:CreateWindow({ Title = "KeyboardDropdown", AutoShow = true, FlipAnimation = false })
+		local screenGui = window.MainFrame.Parent
+		screenGui.AbsoluteSize = { X = 844, Y = 390 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+
+		local tab = window:AddTab("Combat")
+		local group = tab:AddLeftGroupbox("Aimbot")
+		local drop = group:AddDropdown("TargetPart", {
+			Values = { "Head", "Torso", "HumanoidRootPart", "LeftArm", "RightArm", "LeftLeg", "RightLeg", "UpperTorso" },
+			Default = 1,
+			Text = "Target Part",
+		})
+
+		local overlayLayer = findDescendant(screenGui, function(c) return c.Name == "OverlayLayer" end)
+		local triggerBtn = findDescendant(drop.Container, function(c) return c.ClassName == "TextButton" end)
+		triggerBtn.AbsolutePosition = { X = 40, Y = 110 }
+		triggerBtn.AbsoluteSize = { X = 220, Y = 28 }
+		triggerBtn.MouseButton1Click:Fire()
+
+		local searchBox = findDescendant(overlayLayer, function(c) return c.ClassName == "TextBox" and not c.Destroyed end)
+		assertTrue(searchBox ~= nil, "Searchable Dropdown should create searchBox")
+		assertTrue(searchBox.Active, "Dropdown searchBox must set Active = true for Touch focus capture")
+		local filterOuter = searchBox.Parent.Parent
+		local listInner = filterOuter.Parent
+		local listOuter = listInner.Parent
+		assertTrue(filterOuter.Size.Y.Offset >= 28, "Touch density should give Dropdown searchBox >= 28px tap target height")
+
+		-- Simulate tapping searchBox near top of popover in Roblox AbsolutePosition/InputBegan space
+		listOuter.AbsolutePosition = { X = 40, Y = 140 }
+		listOuter.AbsoluteSize = { X = 220, Y = 200 }
+		local searchBoxTap = makeTouchInput(60, 146)
+		serviceInstances.UserInputService.InputBegan:Fire(searchBoxTap, true)
+		assertFalse(listOuter.Destroyed, "Touch inside searchBox under GuiInset offset must NOT dismiss Dropdown popover")
+
+		-- Also verify direct/bubbled container.InputBegan marks internal touch even before geometry settles
+		listOuter.AbsolutePosition = { X = 900, Y = 900 }
+		local bubbledTap = makeTouchInput(60, 90)
+		listOuter.InputBegan:Fire(bubbledTap)
+		serviceInstances.UserInputService.InputBegan:Fire(bubbledTap, true)
+		assertFalse(listOuter.Destroyed, "Bubbled container.InputBegan must guard internal TextBox taps from dismissal")
+
+		-- Restore geometry & simulate mobile soft keyboard opening: focus searchBox, shrink ScreenGui height, fire IME Keyboard event
+		listOuter.AbsolutePosition = { X = 40, Y = 140 }
+		listOuter.AbsoluteSize = { X = 220, Y = 200 }
+		focusedTextBox = searchBox
+		screenGui.AbsoluteSize = { X = 844, Y = 195 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		assertFalse(listOuter.Destroyed, "Soft-keyboard ScreenGui resize must NOT close Dropdown while searchBox is focused")
+
+		serviceInstances.UserInputService.LastInputTypeChanged:Fire(env.Enum.UserInputType.Keyboard)
+		assertEqual(Library:GetInputMode(), "Touch", "Virtual Keyboard event with KeyboardEnabled=false must stay in Touch mode")
+		serviceInstances.UserInputService.KeyboardEnabled = true
+		serviceInstances.UserInputService.LastInputTypeChanged:Fire(env.Enum.UserInputType.Keyboard)
+		assertEqual(Library:GetInputMode(), "Touch", "Virtual Keyboard event while Touch TextBox is focused must stay in Touch mode")
+		serviceInstances.UserInputService.KeyboardEnabled = false
+
+		-- Filter text live and tap filtered option "Head" to commit and dismiss cleanly
+		searchBox.Text = "head"
+		local scrollInst = findDescendant(overlayLayer, function(c) return c.ClassName == "ScrollingFrame" and not c.Destroyed end)
+		local headOption = findDescendant(scrollInst, function(c)
+			return c.ClassName == "TextButton" and string.lower(c.Text) == "head" and c.Visible
+		end)
+		assertTrue(headOption ~= nil, "Filtered Head option should remain visible while typing")
+		focusedTextBox = nil
+		headOption.MouseButton1Click:Fire()
+		assertEqual(drop.Value, "Head", "Tapping filtered option must commit selected value")
+		assertTrue(listOuter.Destroyed, "Selecting an option should close Dropdown popover cleanly")
+
+		-- When no popover TextBox is focused, ScreenGui resize still closes open Dropdown popovers cleanly
+		triggerBtn.MouseButton1Click:Fire()
+		local scrollAgain = findDescendant(overlayLayer, function(c) return c.ClassName == "ScrollingFrame" and not c.Destroyed end)
+		local popoverAgain = scrollAgain.Parent.Parent.Parent
+		assertFalse(popoverAgain.Destroyed, "Dropdown should re-open cleanly")
+		screenGui.AbsoluteSize = { X = 844, Y = 390 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		assertTrue(popoverAgain.Destroyed, "Viewport resize without focused popover TextBox should close popover cleanly")
+
+		Library:Unload()
+	end)
+
+	test("keeps ColorPicker hexInput/rgbInput focused across soft-keyboard resize and dismisses on outside Touch", function()
+		resetEnvForTest(true, false, false)
+		mockGuiInset = { X = 0, Y = 58 }
+		local Library = loadDevoidBundle(env)
+		local window = Library:CreateWindow({ Title = "KeyboardColorPicker", AutoShow = true, FlipAnimation = false })
+		local screenGui = window.MainFrame.Parent
+		screenGui.AbsoluteSize = { X = 844, Y = 390 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+
+		local tab = window:AddTab("Visuals")
+		local group = tab:AddLeftGroupbox("Theme")
+		local lbl = group:AddLabel("Accent")
+		local cp = lbl:AddColorPicker("AccentHex", {
+			Default = Color3Mock.fromRGB(255, 0, 0),
+			Title = "Accent",
+		})
+
+		local overlayLayer = findDescendant(screenGui, function(c) return c.Name == "OverlayLayer" end)
+		local swatchBtn = findDescendant(findDescendant(lbl.Container, function(c) return c.Name == "ColorPicker_AccentHex" end), function(c)
+			return c.ClassName == "TextButton"
+		end)
+		swatchBtn.MouseButton1Click:Fire()
+
+		local hexInput: any = nil
+		local rgbInput: any = nil
+		for _, inst in overlayLayer:GetDescendants() do
+			if inst.ClassName == "TextBox" and not inst.Destroyed then
+				if string.sub(inst.Text, 1, 1) == "#" then
+					hexInput = inst
+				else
+					rgbInput = inst
+				end
+			end
+		end
+		assertTrue(hexInput ~= nil and rgbInput ~= nil, "ColorPicker popover should expose hexInput and rgbInput TextBoxes")
+		assertTrue(hexInput.Active and rgbInput.Active, "hexInput and rgbInput must set Active = true")
+
+		local pickerOuter = hexInput.Parent.Parent.Parent.Parent
+		pickerOuter.AbsolutePosition = { X = 120, Y = 90 }
+		pickerOuter.AbsoluteSize = { X = 230, Y = 290 }
+
+		focusedTextBox = hexInput
+		local insidePickerTap = makeTouchInput(140, 100)
+		serviceInstances.UserInputService.InputBegan:Fire(insidePickerTap, true)
+		assertFalse(pickerOuter.Destroyed, "Touch inside ColorPicker must NOT close popover")
+
+		screenGui.AbsoluteSize = { X = 844, Y = 200 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		assertFalse(pickerOuter.Destroyed, "Soft-keyboard resize while hexInput is focused must NOT dismiss ColorPicker")
+
+		hexInput.Text = "#00ff00"
+		hexInput.FocusLost:Fire(true)
+		assertAlmostEqual(cp.Value.G, 1, 0.01, "Submitting hexInput should update ColorPicker Green channel")
+
+		focusedTextBox = nil
+		serviceInstances.UserInputService.InputBegan:Fire(makeTouchInput(500, 300), false)
+		assertTrue(pickerOuter.Destroyed, "Tapping outside ColorPicker after losing focus must close popover cleanly")
+
+		Library:Unload()
 	end)
 end)
 
