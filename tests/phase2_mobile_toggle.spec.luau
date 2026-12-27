@@ -514,13 +514,34 @@ describe("Phase 2: MobileToggle & MinimizeButton Auto Visibility + Desktop Parit
 		assertEqual(minimizeBar.Position.Y.Offset, 3, "MinimizeBar must use +3px downward optical nudge")
 		assertEqual(searchWrap.Position.X.Offset, -14, "Desktop SearchWrap right offset must remain -14")
 
-		-- 2. Live switch to Touch via LastInputTypeChanged reveals both & shifts SearchWrap cleanly
+		-- 2. Live switch to Touch via LastInputTypeChanged reveals MobileToggle while keeping MinimizeWindowButton hidden (reclaims TopHeader space)
 		serviceInstances.UserInputService.LastInputTypeChanged:Fire(env.Enum.UserInputType.Touch)
 		assertTrue(toggleFrame.Visible, "MobileToggle must appear automatically when switching to Touch")
-		assertTrue(minimizeBtn.Visible, "MinimizeWindowButton must appear automatically when switching to Touch")
+		assertFalse(minimizeBtn.Visible, "MinimizeWindowButton must stay hidden in Auto when DEVOID logo toggle remains visible")
+		assertEqual(searchWrap.Position.X.Offset, -14, "SearchWrap must retain full -14 offset when MinimizeWindowButton is omitted")
+
+		-- 3. Enabling HideWhenOpen or disabling MobileToggle in Touch mode reveals MinimizeWindowButton automatically via event
+		Library:SetMobileToggleConfig({ HideWhenOpen = true })
+		assertFalse(toggleFrame.Visible, "HideWhenOpen = true must hide open window's MobileToggle")
+		assertTrue(minimizeBtn.Visible, "MinimizeWindowButton must appear automatically when MobileToggle hides while open")
 		assertEqual(searchWrap.Position.X.Offset, -48, "SearchWrap should shift left to -48 (14 + 26 + 8) to clear MinimizeVisual")
 
-		-- 3. Live switch back to Desktop restores hidden state & -14 offset
+		Library:SetMobileToggleConfig({ HideWhenOpen = false })
+		assertTrue(toggleFrame.Visible, "HideWhenOpen = false must restore MobileToggle visibility")
+		assertFalse(minimizeBtn.Visible, "Restoring visible DEVOID logo must hide redundant MinimizeWindowButton")
+		assertEqual(searchWrap.Position.X.Offset, -14, "SearchWrap must restore to -14 when MinimizeWindowButton hides")
+
+		assertTrue(Library:SetMobileToggleVisibility(false), "Disabling MobileToggle should succeed")
+		assertFalse(toggleFrame.Visible, "Disabled MobileToggle must remain hidden")
+		assertTrue(minimizeBtn.Visible, "Disabling MobileToggle on Touch must auto-show MinimizeWindowButton as exit route")
+		assertEqual(searchWrap.Position.X.Offset, -48, "SearchWrap should clear auto-shown MinimizeVisual")
+
+		assertTrue(Library:SetMobileToggleVisibility("Auto"), "Restoring Auto MobileToggle should succeed")
+		assertTrue(toggleFrame.Visible, "Auto MobileToggle must reappear on Touch")
+		assertFalse(minimizeBtn.Visible, "Restoring Auto MobileToggle must hide redundant MinimizeWindowButton")
+		assertEqual(searchWrap.Position.X.Offset, -14, "SearchWrap must reclaim -14 offset")
+
+		-- 4. Live switch back to Desktop restores hidden state & -14 offset
 		serviceInstances.UserInputService.LastInputTypeChanged:Fire(env.Enum.UserInputType.MouseMovement)
 		assertFalse(toggleFrame.Visible, "MobileToggle must hide when switching back to Desktop")
 		assertFalse(minimizeBtn.Visible, "MinimizeWindowButton must hide when switching back to Desktop")
