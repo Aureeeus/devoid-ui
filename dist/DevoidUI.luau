@@ -7468,22 +7468,12 @@ __modules["Components/Widgets/Pickers"] = function()
 			local bgToken: string
 
 			if Input.isTouchMode() then
-				if keyPicker.NoUI then
-					nextText = Common.formatText(tostring(keyPicker.Mode))
-					textToken = "TextSecondary"
-					borderToken = "BorderOuter"
-					bgToken = "BgSurface"
-				elseif keyPicker.Pinned then
-					nextText = Common.formatText("pinned")
-					textToken = "AccentPrimary"
-					borderToken = "AccentPrimary"
-					bgToken = "BgHover"
-				else
-					nextText = Common.formatText("dock")
-					textToken = "TextSecondary"
-					borderToken = "BorderOuter"
-					bgToken = "BgSurface"
-				end
+				nextText = Common.formatText(
+					if keyPicker.NoUI then tostring(keyPicker.Mode) elseif keyPicker.Pinned then "pinned" else "dock"
+				)
+				textToken = "TextSecondary"
+				borderToken = "BorderOuter"
+				bgToken = "BgSurface"
 			elseif isListening then
 				nextText = "..."
 				textToken = "AccentPrimary"
