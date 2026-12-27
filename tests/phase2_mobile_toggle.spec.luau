@@ -556,7 +556,6 @@ describe("Phase 2: Developer Customization & Concentric Visual Craft", function(
 		resetEnv(false, true, 1280, 720, 44)
 		local Library = loadDevoidBundle(env)
 		local customAccent = Color3Mock.fromRGB(0, 220, 180)
-		local customDot = Color3Mock.fromRGB(255, 190, 40)
 
 		local window = Library:CreateWindow({
 			Title = "CustomMobile",
@@ -570,8 +569,6 @@ describe("Phase 2: Developer Customization & Concentric Visual Craft", function(
 				Size = env.Vector2.new(96, 48),
 				CornerRadius = 10,
 				AccentColor = customAccent,
-				DotColor = customDot,
-				ShowDot = true,
 				Position = env.UDim2.fromOffset(40, 10), -- Y=10 should clamp to top safe inset (44 + 8 = 52)
 			},
 		})
@@ -695,9 +692,9 @@ describe("Phase 2: Tap vs Drag FSM, Multi-Touch Isolation & Edge Snapping", func
 
 		local toggleFrame = Library:GetMobileToggleFrame() :: any
 		local hitButton = findDescendant(toggleFrame, function(c) return c.Name == "HitButton" end)
-		local statusDot = findDescendant(toggleFrame, function(c) return c.Name == "StatusDot" end)
 		local accentRule = findDescendant(toggleFrame, function(c) return c.Name == "AccentRule" end)
 
+		assertNil(findDescendant(toggleFrame, function(c) return c.Name == "StatusDot" end), "MobileToggle must not render unnecessary circular StatusDot pill")
 		assertFalse(window.IsOpen, "Window should start closed")
 		assertEqual(accentRule.BackgroundTransparency, 0.45, "Closed state AccentRule should use subtle 0.45 transparency")
 
@@ -713,7 +710,6 @@ describe("Phase 2: Tap vs Drag FSM, Multi-Touch Isolation & Edge Snapping", func
 		assertTrue(toggleEvents[1], "OnToggle should report true")
 		assertEqual(#posEvents, 0, "Sub-threshold tap must not fire OnPositionChanged")
 		assertEqual(accentRule.BackgroundTransparency, 0, "Open state AccentRule should become full opacity")
-		assertEqual(statusDot.BackgroundColor3, Library.Theme.Current.AccentPrimary, "Open state StatusDot should use AccentPrimary")
 
 		-- 2. Drag past threshold with concurrent secondary touchB interference -> moves & snaps to left edge without toggling window
 		local dragTouch = makeTouchInput(140, 100)
@@ -747,6 +743,63 @@ describe("Phase 2: Tap vs Drag FSM, Multi-Touch Isolation & Edge Snapping", func
 		assertEqual(toggleFrame.Position.X.Offset, 8, "Draggable = false must prevent repositioning")
 		assertFalse(window.IsOpen, "Draggable = false tap must still toggle window closed")
 		assertEqual(#toggleEvents, 2, "OnToggle should fire when closing via MobileToggle")
+
+		Library:Unload()
+	end)
+
+	test("moves freely anywhere inside viewport bounds by default without sticking to edges and clamps out-of-bounds drags", function()
+		resetEnv(true, false, 844, 390, 24)
+		local Library = loadDevoidBundle(env)
+		local freePosEvents: { any } = {}
+
+		local window = Library:CreateWindow({
+			Title = "FreeMoveClamp",
+			AutoShow = false,
+			FlipAnimation = false,
+			TouchDragThreshold = 8,
+			MobileToggle = {
+				Position = env.UDim2.fromOffset(100, 100),
+				OnPositionChanged = function(pos)
+					table.insert(freePosEvents, pos)
+				end,
+			},
+		})
+
+		local toggleFrame = Library:GetMobileToggleFrame() :: any
+		local hitButton = findDescendant(toggleFrame, function(c) return c.Name == "HitButton" end)
+
+		-- 1. Drag into center of screen -> stays right where dropped without snapping to left/right edge
+		local freeTouch = makeTouchInput(120, 120)
+		hitButton.InputBegan:Fire(freeTouch)
+		freeTouch.Position = { X = 380, Y = 200, Z = 0 } -- +260 X, +80 Y -> (360, 180)
+		serviceInstances.UserInputService.InputChanged:Fire(freeTouch)
+		serviceInstances.UserInputService.InputEnded:Fire(freeTouch, false)
+
+		assertEqual(toggleFrame.Position.X.Offset, 360, "Default free drag must keep center X=360 without edge snapping")
+		assertEqual(toggleFrame.Position.Y.Offset, 180, "Default free drag must keep Y=180")
+		assertEqual(#freePosEvents, 1, "Free drag release must emit OnPositionChanged once")
+		assertEqual(freePosEvents[1].X.Offset, 360, "OnPositionChanged must report exact free X=360")
+		assertFalse(window.IsOpen, "Dragging must not toggle window visibility")
+
+		-- 2. Drag far past top-left out-of-bounds -> clamps to left margin (8) & top GuiInset safe margin (24 + 8 = 32)
+		local clampTopLeft = makeTouchInput(380, 190)
+		hitButton.InputBegan:Fire(clampTopLeft)
+		clampTopLeft.Position = { X = -400, Y = -200, Z = 0 }
+		serviceInstances.UserInputService.InputChanged:Fire(clampTopLeft)
+		serviceInstances.UserInputService.InputEnded:Fire(clampTopLeft, false)
+
+		assertEqual(toggleFrame.Position.X.Offset, 8, "Top-left out-of-bounds drag must clamp X to margin 8")
+		assertEqual(toggleFrame.Position.Y.Offset, 32, "Top-left out-of-bounds drag must clamp Y to safe GuiInset (24 + 8 = 32)")
+
+		-- 3. Drag far past bottom-right out-of-bounds -> clamps to (844 - 72 - 8 = 764, 390 - 44 - 8 = 338)
+		local clampBottomRight = makeTouchInput(20, 40)
+		hitButton.InputBegan:Fire(clampBottomRight)
+		clampBottomRight.Position = { X = 1400, Y = 900, Z = 0 }
+		serviceInstances.UserInputService.InputChanged:Fire(clampBottomRight)
+		serviceInstances.UserInputService.InputEnded:Fire(clampBottomRight, false)
+
+		assertEqual(toggleFrame.Position.X.Offset, 764, "Bottom-right out-of-bounds drag must clamp X inside 844px viewport")
+		assertEqual(toggleFrame.Position.Y.Offset, 338, "Bottom-right out-of-bounds drag must clamp Y inside 390px viewport")
 
 		Library:Unload()
 	end)
