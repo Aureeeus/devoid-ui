@@ -524,7 +524,7 @@ StatusLabel:AddKeyPicker("LabelBind", { Default = "F", Mode = "Toggle" })
 
 ### KeyPicker (`Library.Options[idx]`)
 
-Modes: `"Always"` (always active), `"Toggle"` (flips active state on press), `"Hold"` (active while held), `"Keypress"` (momentary press: active & fires on press, resets on release). Bound keybinds (`NoUI = false`) stay visible in `KeybindList` and highlight in `AccentPrimary` when active vs `TextMuted` when inactive (LinoriaLib style). On touchscreens, KeyPicker badges render `"dock"` / `"pinned"` pills (preserving the underlying desktop keybind in memory and saved configs) and tapping opens a touch-sized mode + `pin to dock` / `unpin` popover instead of entering `"..."` key capture.
+Modes: `"Always"` (always active), `"Toggle"` (flips active state on press), `"Hold"` (active while held), `"Keypress"` (momentary press: active & fires on press, resets on release). Bound keybinds (`NoUI = false`) stay visible in `KeybindList` and highlight in `AccentPrimary` when active vs `TextMuted` when inactive (LinoriaLib style). On touchscreens, KeyPicker badges render `"pin"` / `"pinned"` pills (preserving the underlying desktop keybind in memory and saved configs) and tapping opens a touch-sized mode + `pin to dock` / `unpin` popover instead of entering `"..."` key capture.
 
 ```luau
 local Bind = SomeToggle:AddKeyPicker("SilentKey", {
@@ -852,7 +852,7 @@ AimToggle:AddKeyPicker("AimKey", {
 
 > **Touch Gesture Summary:**
 > - **Sliders:** Quick tap jumps to value; drag past `TouchDragThreshold` (`8px`) scrubs smoothly (isolated per finger); hold stationary for `LongPressDuration` (`0.42s`) to type an exact number without mutating the pre-hold value.
-> - **KeyPickers:** Badges display `"dock"` / `"pinned"` touch pills while preserving desktop keybinds in configs; tapping opens a touch-sized mode + `pin to dock` / `unpin` popover with zero `"..."` keyboard traps (external keyboard/mouse input auto-switches to `"Desktop"` via `LastInputTypeChanged`).
+> - **KeyPickers:** Badges display `"pin"` / `"pinned"` touch pills while preserving desktop keybinds in configs; tapping opens a touch-sized mode + `pin to dock` / `unpin` popover with zero `"..."` keyboard traps (external keyboard/mouse input auto-switches to `"Desktop"` via `LastInputTypeChanged`).
 > - **ColorPickers:** Drag SV/Hue/Alpha cleanly with touch and tap inline `Copy` / `Paste` buttons instead of right-clicking.
 > - **Config Persistence:** `SaveManager` saves `pinned` state per `KeyPicker` and stays backwards-compatible with legacy config files (defaulting missing `pinned` fields to unpinned).
 
