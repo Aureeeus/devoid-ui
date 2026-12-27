@@ -388,6 +388,8 @@ __modules["Core/Registry"] = function()
 		anchor: GuiObject?,
 		anchorButton: Enum.UserInputType?,
 		close: () -> (),
+		lastInternalInput: InputObject?,
+		inputConn: RBXScriptConnection?,
 	}
 
 	export type ListeningKeyPicker = {
@@ -701,6 +703,19 @@ __modules["Core/Input"] = function()
 		return inputType ~= nil and PRIMARY_POINTER_TYPES[inputType] == true
 	end
 
+	function Input.getPrimaryPointerType(): Enum.UserInputType
+		return if Input.isTouchMode() then Enum.UserInputType.Touch else Enum.UserInputType.MouseButton1
+	end
+
+	function Input.getFocusedTextBox(): TextBox?
+		local userInput = Services.UserInputService :: any
+		local ok, focused = pcall(userInput.GetFocusedTextBox, userInput)
+		if ok then
+			return focused :: TextBox?
+		end
+		return nil
+	end
+
 	function Input.isDismissPointer(inputType: Enum.UserInputType?): boolean
 		return inputType ~= nil and DISMISS_POINTER_TYPES[inputType] == true
 	end
@@ -765,6 +780,15 @@ __modules["Core/Input"] = function()
 					Registry.detectedInputMode = "Touch"
 					syncResolvedMode()
 				elseif DESKTOP_INPUT_TYPES[inputType] then
+					-- Ignore virtual/IME soft-keyboard keystrokes emitted while editing a TextBox on Touch devices.
+					if inputType == Enum.UserInputType.Keyboard then
+						if userInput.KeyboardEnabled == false then
+							return
+						end
+						if Registry.resolvedInputMode == "Touch" and Input.getFocusedTextBox() ~= nil then
+							return
+						end
+					end
 					Registry.detectedInputMode = "Desktop"
 					syncResolvedMode()
 				end
@@ -3242,12 +3266,21 @@ __modules["Core/Overlay"] = function()
 		end))
 	end
 
+	local function disconnectPopoverInput(active: Registry.ActivePopover)
+		if active.inputConn then
+			active.inputConn:Disconnect()
+			active.inputConn = nil
+		end
+		active.lastInternalInput = nil
+	end
+
 	function Overlay.closeActivePopover(exceptContainer: GuiObject?)
 		Overlay.hideTooltip()
 		local active = Registry.activePopover
 		if not active or active.container == exceptContainer then
 			return
 		end
+		disconnectPopoverInput(active)
 		Registry.activePopover = nil
 		active.close()
 	end
@@ -3261,16 +3294,27 @@ __modules["Core/Overlay"] = function()
 		Overlay.closeActivePopover(container)
 		-- Sink pointer clicks and holds on popovers that extend outside MainWindow bounds.
 		container.Active = true
-		Registry.activePopover = {
+		local entry: Registry.ActivePopover = {
 			container = container,
 			anchor = anchor,
 			anchorButton = anchorButton,
 			close = closeFn,
+			lastInternalInput = nil,
+			inputConn = nil,
 		}
+		-- Record direct/bubbled GuiObject presses on the container so mobile TextBox taps never misclassify as outside hits.
+		entry.inputConn = container.InputBegan:Connect(function(input: InputObject)
+			if Registry.activePopover == entry and Input.isDismissPointer(input.UserInputType) then
+				entry.lastInternalInput = input
+			end
+		end)
+		Registry.activePopover = entry
 	end
 
 	function Overlay.unregisterPopover(container: GuiObject)
-		if Registry.activePopover and Registry.activePopover.container == container then
+		local active = Registry.activePopover
+		if active and active.container == container then
+			disconnectPopoverInput(active)
 			Registry.activePopover = nil
 		end
 	end
@@ -3376,6 +3420,52 @@ __modules["Core/Overlay"] = function()
 		local pos = gui.AbsolutePosition
 		local size = gui.AbsoluteSize
 		return point.X >= pos.X and point.X <= pos.X + size.X and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
+	end
+
+	local function matchesAnchorPointer(anchorButton: Enum.UserInputType?, inputType: Enum.UserInputType): boolean
+		if anchorButton == nil or inputType == anchorButton then
+			return true
+		end
+		return (anchorButton == Enum.UserInputType.MouseButton1 and inputType == Enum.UserInputType.Touch)
+			or (anchorButton == Enum.UserInputType.Touch and inputType == Enum.UserInputType.MouseButton1)
+	end
+
+	function Overlay.hasFocusedPopoverTextBox(): boolean
+		local active = Registry.activePopover
+		if not active or active.container.Parent == nil or not active.container.Visible then
+			return false
+		end
+		local focused = Input.getFocusedTextBox()
+		if focused == nil then
+			return false
+		end
+		-- Walk .Parent directly so both real Roblox Instances and lightweight test doubles work uniformly.
+		local cursor: any = focused
+		while cursor ~= nil do
+			if cursor == active.container then
+				return true
+			end
+			cursor = cursor.Parent
+		end
+		return false
+	end
+
+	function Overlay.clampActivePopover(viewportSize: Vector2?)
+		local active = Registry.activePopover
+		local overlayLayer = Registry.overlayLayer
+		if not active or not overlayLayer or active.container.Parent == nil or not active.container.Visible then
+			return
+		end
+		local layerSize = viewportSize or Common.getViewportSize(overlayLayer) or overlayLayer.AbsoluteSize
+		local topSafeMargin = math.max(8, Layout.getTopSafeInset() + 8)
+		active.container.Position = Common.clampFramePosition(
+			active.container,
+			active.container.Position,
+			active.container.AbsoluteSize,
+			layerSize,
+			8,
+			topSafeMargin
+		)
 	end
 
 	function Overlay.init(screenGui: ScreenGui)
@@ -3495,11 +3585,11 @@ __modules["Core/Overlay"] = function()
 			if Input.isDismissPointer(input.UserInputType) then
 				local active = Registry.activePopover
 				if active and active.container.Parent ~= nil and active.container.Visible then
+					local recordedInternal = active.lastInternalInput == input
+					active.lastInternalInput = nil
 					-- Skip closing on matching pointer press over the anchor trigger so its click handler toggles cleanly.
-					local insideContainer = isPointInsideGui(input.Position, active.container)
-					local matchesAnchorButton = active.anchorButton == nil
-						or input.UserInputType == active.anchorButton
-						or (input.UserInputType == Enum.UserInputType.Touch and active.anchorButton == Enum.UserInputType.MouseButton1)
+					local insideContainer = recordedInternal or isPointInsideGui(input.Position, active.container)
+					local matchesAnchorButton = matchesAnchorPointer(active.anchorButton, input.UserInputType)
 					local insideTriggerAnchor = matchesAnchorButton
 						and active.anchor ~= nil
 						and active.anchor.Parent ~= nil
@@ -8203,10 +8293,15 @@ __modules["Components/Widgets/Pickers"] = function()
 				BackgroundColor3 = "AccentPrimary",
 			})
 
-			registerColorPopover(pickerOuter, "picker", Enum.UserInputType.MouseButton1, function()
-				activePickerTitle = nil
-				Registry.endDrag(pickerOuter)
-			end)
+			registerColorPopover(
+				pickerOuter,
+				"picker",
+				Input.getPrimaryPointerType(),
+				function()
+					activePickerTitle = nil
+					Registry.endDrag(pickerOuter)
+				end
+			)
 
 			if hasTitle then
 				local pickerTitle = Theme.create("TextLabel", {
@@ -8372,6 +8467,7 @@ __modules["Components/Widgets/Pickers"] = function()
 			local hexInput = Theme.create("TextBox", {
 				Position = UDim2.fromOffset(4, 0),
 				Size = UDim2.new(1, -8, 1, 0),
+				Active = true,
 				BackgroundTransparency = 1,
 				ClearTextOnFocus = false,
 				Text = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value)),
@@ -8396,6 +8492,7 @@ __modules["Components/Widgets/Pickers"] = function()
 			local rgbInput = Theme.create("TextBox", {
 				Position = UDim2.fromOffset(4, 0),
 				Size = UDim2.new(1, -8, 1, 0),
+				Active = true,
 				BackgroundTransparency = 1,
 				ClearTextOnFocus = false,
 				Text = formatRgbString(colorPicker.Value),
@@ -10222,10 +10319,16 @@ __modules["Components/Widgets/Dropdown"] = function()
 			listInner.ClipsDescendants = true
 			Common.addListLayout(listInner, 1)
 
+			local densityMetrics = Layout.getDensityMetrics()
 			activeListOuter = listOuter
 			Overlay.tween(chevron, 0.12, { Rotation = 180 })
 			Common.tweenBorderToken(dropdownStroke, "Color", "AccentPrimary")
-			Overlay.registerPopover(listOuter, closeMenu, trigger, Enum.UserInputType.MouseButton1)
+			Overlay.registerPopover(
+				listOuter,
+				closeMenu,
+				trigger,
+				Input.getPrimaryPointerType()
+			)
 
 			local searchBox: TextBox? = nil
 			local filterHeight = 0
@@ -10235,7 +10338,7 @@ __modules["Components/Widgets/Dropdown"] = function()
 				if type(config.FilterHeight) == "number" and config.FilterHeight == config.FilterHeight then
 					filterHeight = math.clamp(math.round(config.FilterHeight), 16, 48)
 				else
-					filterHeight = Common.computeLineHeight(filterTextSize, 9, 20)
+					filterHeight = Common.computeLineHeight(filterTextSize, 9, densityMetrics.boxMinHeight)
 				end
 				local filterOuter, filterInner = Common.createLinoriaBox(
 					listInner,
@@ -10250,6 +10353,7 @@ __modules["Components/Widgets/Dropdown"] = function()
 				searchBox = Theme.create("TextBox", {
 					Position = UDim2.fromOffset(6, 0),
 					Size = UDim2.new(1, -12, 1, 0),
+					Active = true,
 					BackgroundTransparency = 1,
 					ClearTextOnFocus = false,
 					PlaceholderText = Common.formatText(config.FilterPlaceholder or "filter..."),
@@ -10269,7 +10373,6 @@ __modules["Components/Widgets/Dropdown"] = function()
 			end
 
 			local optionTextSize = Theme.getScaledTextSize(12, if activeFontRole then nil else "Label", activeTextSize)
-			local densityMetrics = Layout.getDensityMetrics()
 			local optionHeight = Common.computeLineHeight(optionTextSize, 8, densityMetrics.dropdownOptionMinHeight)
 			local function computeScrollHeight(): number
 				local rawHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))
@@ -13456,7 +13559,12 @@ __modules["Containers/Window"] = function()
 			MobileToggle.clampToViewport()
 			ActionDock.clampToViewport()
 			if closePopovers then
-				Overlay.closeActivePopover()
+				-- Mobile soft keyboards shrink ScreenGui.AbsoluteSize; keep focused popover TextBoxes alive instead of closing.
+				if Overlay.hasFocusedPopoverTextBox() then
+					Overlay.clampActivePopover(viewport)
+				else
+					Overlay.closeActivePopover()
+				end
 			end
 			isSyncingViewport = false
 		end
