@@ -828,19 +828,19 @@ describe("Phase 1: KeyPicker Touch Dock Pill, Live Mode Transitions & Popover", 
 		holdBtn.MouseButton1Click:Fire()
 		assertEqual(keyPicker.Mode, "Hold", "Selecting mode in touch popover should update Mode to Hold")
 
-		-- Pin via Touch popover -> badge transitions immediately to highlighted 'pinned'
+		-- Pin via Touch popover -> badge updates to 'pinned' using the exact same neutral styling as 'dock'
 		keyButton.MouseButton1Click:Fire()
 		pinBtn = findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Name == "PinAction" end)
 		pinBtn.MouseButton1Click:Fire()
 		assertTrue(keyPicker:IsPinned(), "Clicking PinAction must pin KeyPicker")
 		assertEqual(keyButton.Text, "pinned", "Pinned Touch KeyPicker pill must render 'pinned'")
-		assertEqual(keyButton.TextColor3, Library.Theme.Current.AccentPrimary, "Pinned pill text must highlight AccentPrimary")
-		assertEqual(keyStroke.Color, Library.Theme.Current.AccentPrimary, "Pinned pill border must highlight AccentPrimary")
-		assertEqual(keyInner.BackgroundColor3, Library.Theme.Current.BgHover, "Pinned pill surface must highlight BgHover")
+		assertEqual(keyButton.TextColor3, Library.Theme.Current.TextSecondary, "Pinned pill text must match 'dock' TextSecondary styling")
+		assertEqual(keyStroke.Color, Library.Theme.getColor("BorderOuter"), "Pinned pill border must match 'dock' BorderOuter styling")
+		assertEqual(keyInner.BackgroundColor3, Library.Theme.Current.BgSurface, "Pinned pill surface must match 'dock' BgSurface styling")
 
-		-- MouseLeave on Touch must not strip pinned AccentPrimary border highlight
+		-- MouseLeave on Touch preserves neutral border cleanly
 		keyButton.MouseLeave:Fire()
-		assertEqual(keyStroke.Color, Library.Theme.Current.AccentPrimary, "MouseLeave in Touch mode must preserve pinned AccentPrimary border")
+		assertEqual(keyStroke.Color, Library.Theme.getColor("BorderOuter"), "MouseLeave in Touch mode must keep BorderOuter stroke")
 
 		-- Programmatic SetPinned(false) reverts pill cleanly back to 'dock'
 		keyPicker:SetPinned(false)
