@@ -390,6 +390,12 @@ __modules["Core/Registry"] = function()
 		close: () -> (),
 		lastInternalInput: InputObject?,
 		inputConn: RBXScriptConnection?,
+		focusedTextBox: TextBox?,
+		hadTextBoxFocus: boolean?,
+		keyboardViewportWidth: number?,
+		dismissedKeyboardThisFrame: boolean?,
+		handlingTouchUnfocus: boolean?,
+		blurResetHandle: thread?,
 	}
 
 	export type ListeningKeyPicker = {
@@ -714,6 +720,11 @@ __modules["Core/Input"] = function()
 			return focused :: TextBox?
 		end
 		return nil
+	end
+
+	function Input.releaseTextBoxFocus(textBox: TextBox)
+		local target = textBox :: any
+		pcall(target.ReleaseFocus, target)
 	end
 
 	function Input.isDismissPointer(inputType: Enum.UserInputType?): boolean
@@ -3266,11 +3277,35 @@ __modules["Core/Overlay"] = function()
 		end))
 	end
 
+	local function cancelBlurReset(active: Registry.ActivePopover)
+		if active.blurResetHandle ~= nil then
+			pcall(task.cancel, active.blurResetHandle)
+			active.blurResetHandle = nil
+		end
+	end
+
+	local function clearDismissedKeyboardFlag(active: Registry.ActivePopover)
+		active.dismissedKeyboardThisFrame = false
+		cancelBlurReset(active)
+	end
+
+	local function markPopoverTextBoxEdited(active: Registry.ActivePopover, viewportSize: Vector2?)
+		active.hadTextBoxFocus = true
+		if active.keyboardViewportWidth == nil then
+			local resolvedViewport = viewportSize or Registry.viewportSize
+			if resolvedViewport ~= nil then
+				active.keyboardViewportWidth = resolvedViewport.X
+			end
+		end
+	end
+
 	local function disconnectPopoverInput(active: Registry.ActivePopover)
+		cancelBlurReset(active)
 		if active.inputConn then
 			active.inputConn:Disconnect()
 			active.inputConn = nil
 		end
+		active.focusedTextBox = nil
 		active.lastInternalInput = nil
 	end
 
@@ -3301,6 +3336,12 @@ __modules["Core/Overlay"] = function()
 			close = closeFn,
 			lastInternalInput = nil,
 			inputConn = nil,
+			focusedTextBox = nil,
+			hadTextBoxFocus = false,
+			keyboardViewportWidth = nil,
+			dismissedKeyboardThisFrame = false,
+			handlingTouchUnfocus = false,
+			blurResetHandle = nil,
 		}
 		-- Record direct/bubbled GuiObject presses on the container so mobile TextBox taps never misclassify as outside hits.
 		entry.inputConn = container.InputBegan:Connect(function(input: InputObject)
@@ -3317,6 +3358,48 @@ __modules["Core/Overlay"] = function()
 			disconnectPopoverInput(active)
 			Registry.activePopover = nil
 		end
+	end
+
+	function Overlay.bindPopoverTextBox(container: GuiObject, textBox: TextBox)
+		local function getEntryIfActive(): Registry.ActivePopover?
+			local active = Registry.activePopover
+			if active and active.container == container and active.container.Parent ~= nil then
+				return active
+			end
+			return nil
+		end
+
+		textBox.Focused:Connect(function()
+			local active = getEntryIfActive()
+			if not active then
+				return
+			end
+			active.focusedTextBox = textBox
+			markPopoverTextBoxEdited(active)
+			clearDismissedKeyboardFlag(active)
+		end)
+
+		textBox.FocusLost:Connect(function(enterPressed: boolean?)
+			local active = getEntryIfActive()
+			if not active then
+				return
+			end
+			if active.focusedTextBox == textBox then
+				active.focusedTextBox = nil
+			end
+			active.hadTextBoxFocus = true
+			if enterPressed ~= true and Input.isTouchMode() and not active.handlingTouchUnfocus then
+				-- Absorb same-frame outside Touch dismissal when native TextBox blur runs right before InputBegan.
+				active.dismissedKeyboardThisFrame = true
+				cancelBlurReset(active)
+				active.blurResetHandle = task.delay(0, function()
+					if Registry.activePopover == active then
+						active.dismissedKeyboardThisFrame = false
+						active.blurResetHandle = nil
+					end
+				end)
+			end
+		end)
 	end
 
 	function Overlay.placeBelowAnchor(popover: GuiObject, anchor: GuiObject, widthOffset: number?, estimatedHeight: number?)
@@ -3430,22 +3513,39 @@ __modules["Core/Overlay"] = function()
 			or (anchorButton == Enum.UserInputType.Touch and inputType == Enum.UserInputType.MouseButton1)
 	end
 
-	function Overlay.hasFocusedPopoverTextBox(): boolean
-		local active = Registry.activePopover
-		if not active or active.container.Parent == nil or not active.container.Visible then
-			return false
+	local function getFocusedPopoverTextBox(active: Registry.ActivePopover): TextBox?
+		if active.focusedTextBox ~= nil and active.focusedTextBox.Parent ~= nil then
+			return active.focusedTextBox
 		end
 		local focused = Input.getFocusedTextBox()
 		if focused == nil then
-			return false
+			return nil
 		end
 		-- Walk .Parent directly so both real Roblox Instances and lightweight test doubles work uniformly.
 		local cursor: any = focused
 		while cursor ~= nil do
 			if cursor == active.container then
-				return true
+				return focused
 			end
 			cursor = cursor.Parent
+		end
+		return nil
+	end
+
+	function Overlay.shouldPreservePopoverOnResize(viewportSize: Vector2?): boolean
+		local active = Registry.activePopover
+		if not active or active.container.Parent == nil or not active.container.Visible then
+			return false
+		end
+		if getFocusedPopoverTextBox(active) ~= nil then
+			markPopoverTextBoxEdited(active, viewportSize)
+			return true
+		end
+		-- Soft keyboard Enter/Done or hide-keyboard blurs the TextBox right before ScreenGui.AbsoluteSize restores height.
+		if Input.isTouchMode() and active.hadTextBoxFocus then
+			if viewportSize == nil or active.keyboardViewportWidth == nil or math.abs(viewportSize.X - active.keyboardViewportWidth) <= 2 then
+				return true
+			end
 		end
 		return false
 	end
@@ -3595,6 +3695,22 @@ __modules["Core/Overlay"] = function()
 						and active.anchor.Parent ~= nil
 						and isPointInsideGui(input.Position, active.anchor)
 					if not insideContainer and not insideTriggerAnchor then
+						-- On Touch, tapping away from an active TextBox hides the keyboard while keeping the typed string & popover open.
+						if Input.isTouchMode() then
+							local focusedBox = getFocusedPopoverTextBox(active)
+							if focusedBox ~= nil then
+								markPopoverTextBoxEdited(active)
+								active.handlingTouchUnfocus = true
+								active.focusedTextBox = nil
+								Input.releaseTextBoxFocus(focusedBox)
+								active.handlingTouchUnfocus = false
+								return
+							end
+							if active.dismissedKeyboardThisFrame then
+								clearDismissedKeyboardFlag(active)
+								return
+							end
+						end
 						Overlay.closeActivePopover()
 					end
 				end
@@ -8479,6 +8595,7 @@ __modules["Components/Widgets/Pickers"] = function()
 			}, "Mono") :: TextBox
 			Common.applyTextStroke(hexInput)
 			Common.bindHoverHighlight(hexInput, hexStroke, "AccentPrimary")
+			Overlay.bindPopoverTextBox(pickerOuter, hexInput)
 
 			local _, rgbInner, rgbStroke = Common.createLinoriaBox(
 				pickerInner,
@@ -8504,6 +8621,7 @@ __modules["Components/Widgets/Pickers"] = function()
 			}, "Mono") :: TextBox
 			Common.applyTextStroke(rgbInput)
 			Common.bindHoverHighlight(rgbInput, rgbStroke, "AccentPrimary")
+			Overlay.bindPopoverTextBox(pickerOuter, rgbInput)
 
 			local function createActionButton(name: string, labelText: string, width: number, xOffset: number): TextButton
 				local _, actionInner, actionStroke = Common.createLinoriaBox(
@@ -10370,6 +10488,7 @@ __modules["Components/Widgets/Dropdown"] = function()
 				if config.FilterTextSize ~= nil then
 					Theme.setInstanceTextSize(searchBox :: TextBox, config.FilterTextSize, true)
 				end
+				Overlay.bindPopoverTextBox(listOuter, searchBox :: TextBox)
 			end
 
 			local optionTextSize = Theme.getScaledTextSize(12, if activeFontRole then nil else "Label", activeTextSize)
@@ -13559,8 +13678,8 @@ __modules["Containers/Window"] = function()
 			MobileToggle.clampToViewport()
 			ActionDock.clampToViewport()
 			if closePopovers then
-				-- Mobile soft keyboards shrink ScreenGui.AbsoluteSize; keep focused popover TextBoxes alive instead of closing.
-				if Overlay.hasFocusedPopoverTextBox() then
+				-- Mobile soft keyboards shrink/restore ScreenGui.AbsoluteSize; keep focused or recently typed popover TextBoxes open.
+				if Overlay.shouldPreservePopoverOnResize(viewport) then
 					Overlay.clampActivePopover(viewport)
 				else
 					Overlay.closeActivePopover()
