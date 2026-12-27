@@ -808,7 +808,7 @@ local Window = Library:CreateWindow({
 		Enabled = "Auto", -- "Auto" | "Always" | "Never" | boolean
 		-- Defaults to embedded full-color DEVOID logo inside a 72x44 container (Text/Icon optional)
 		CornerRadius = 0, -- Concentric inner corner computes max(0, r - 1)
-		SnapToEdge = true,
+		SnapToEdge = false, -- Moves freely anywhere inside viewport bounds by default (set true to snap left/right)
 		HideWhenOpen = false,
 	},
 	ActionDock = {
