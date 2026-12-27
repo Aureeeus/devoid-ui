@@ -49,6 +49,8 @@ local MobileToggle = {
 	_onPositionChanged = nil :: ((position: UDim2) -> ())?,
 	_onToggle = nil :: ((isOpen: boolean) -> ())?,
 	_unsubscribeInputMode = nil :: (() -> ())?,
+	_lastHiddenWhileOpen = false,
+	_stateListeners = {} :: { [() -> ()]: boolean },
 }
 
 local function getTopSafeMargin(): number
@@ -255,6 +257,36 @@ function MobileToggle.syncWindowState(isOpen: boolean)
 	MobileToggle.syncVisibility()
 end
 
+function MobileToggle.isHiddenWhileOpen(): boolean
+	return MobileToggle._hideWhenOpen == true or MobileToggle._mode == "Never"
+end
+
+function MobileToggle.onStateChanged(callback: () -> ()): () -> ()
+	MobileToggle._stateListeners[callback] = true
+	return function()
+		MobileToggle._stateListeners[callback] = nil
+	end
+end
+
+local function notifyHiddenWhileOpenIfChanged()
+	local nextHidden = MobileToggle.isHiddenWhileOpen()
+	if nextHidden == MobileToggle._lastHiddenWhileOpen then
+		return
+	end
+	MobileToggle._lastHiddenWhileOpen = nextHidden
+	if Registry.isUnloaded then
+		return
+	end
+	for listener in table.clone(MobileToggle._stateListeners) do
+		if Registry.isUnloaded then
+			break
+		end
+		if MobileToggle._stateListeners[listener] then
+			listener()
+		end
+	end
+end
+
 function MobileToggle.setVisibility(modeOrVisible: boolean | Types.MobileToggleMode): boolean
 	local normalized = Common.normalizeVisibilityMode(modeOrVisible)
 	if normalized == nil then
@@ -262,6 +294,7 @@ function MobileToggle.setVisibility(modeOrVisible: boolean | Types.MobileToggleM
 	end
 	MobileToggle._mode = normalized
 	MobileToggle.syncVisibility()
+	notifyHiddenWhileOpenIfChanged()
 	return true
 end
 
@@ -383,6 +416,7 @@ function MobileToggle.configure(config: Types.MobileToggleConfig)
 	end
 
 	MobileToggle.syncVisibility()
+	notifyHiddenWhileOpenIfChanged()
 end
 
 function MobileToggle.init(hudLayer: Frame)
@@ -577,6 +611,7 @@ function MobileToggle.init(hudLayer: Frame)
 		MobileToggle.clampToViewport()
 	end
 	MobileToggle.syncVisibility()
+	notifyHiddenWhileOpenIfChanged()
 end
 
 function MobileToggle.reset()
@@ -614,6 +649,8 @@ function MobileToggle.reset()
 	MobileToggle._hasCustomPosition = false
 	MobileToggle._onPositionChanged = nil
 	MobileToggle._onToggle = nil
+	MobileToggle._lastHiddenWhileOpen = false
+	table.clear(MobileToggle._stateListeners)
 	Registry.mobileToggleFrame = nil
 end
 

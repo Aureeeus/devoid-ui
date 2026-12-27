@@ -693,7 +693,12 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 	local minimizeButtonMode: "Auto" | "Always" | "Never" = Common.normalizeVisibilityMode(rawMinimizeMode) or "Auto"
 
 	local function shouldShowMinimizeButton(): boolean
-		return minimizeButtonMode == "Always" or (minimizeButtonMode == "Auto" and Input.isTouchMode())
+		if minimizeButtonMode == "Always" then
+			return true
+		elseif minimizeButtonMode == "Never" then
+			return false
+		end
+		return Input.isTouchMode() and MobileToggle.isHiddenWhileOpen()
 	end
 
 	local searchState = {
@@ -1411,6 +1416,9 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		syncSearchControls()
 		syncChromeMetrics()
 		syncViewportLayout(false)
+	end))
+	table.insert(Registry.unloadCallbacks, MobileToggle.onStateChanged(function()
+		syncChromeMetrics()
 	end))
 	table.insert(Registry.unloadCallbacks, Layout.onChanged(function()
 		syncViewportLayout(false)
