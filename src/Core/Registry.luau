@@ -19,6 +19,8 @@ export type ActivePopover = {
 	anchor: GuiObject?,
 	anchorButton: Enum.UserInputType?,
 	close: () -> (),
+	lastInternalInput: InputObject?,
+	inputConn: RBXScriptConnection?,
 }
 
 export type ListeningKeyPicker = {

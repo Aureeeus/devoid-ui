@@ -64,6 +64,19 @@ function Input.isPrimaryPointer(inputType: Enum.UserInputType?): boolean
 	return inputType ~= nil and PRIMARY_POINTER_TYPES[inputType] == true
 end
 
+function Input.getPrimaryPointerType(): Enum.UserInputType
+	return if Input.isTouchMode() then Enum.UserInputType.Touch else Enum.UserInputType.MouseButton1
+end
+
+function Input.getFocusedTextBox(): TextBox?
+	local userInput = Services.UserInputService :: any
+	local ok, focused = pcall(userInput.GetFocusedTextBox, userInput)
+	if ok then
+		return focused :: TextBox?
+	end
+	return nil
+end
+
 function Input.isDismissPointer(inputType: Enum.UserInputType?): boolean
 	return inputType ~= nil and DISMISS_POINTER_TYPES[inputType] == true
 end
@@ -128,6 +141,15 @@ function Input.init()
 				Registry.detectedInputMode = "Touch"
 				syncResolvedMode()
 			elseif DESKTOP_INPUT_TYPES[inputType] then
+				-- Ignore virtual/IME soft-keyboard keystrokes emitted while editing a TextBox on Touch devices.
+				if inputType == Enum.UserInputType.Keyboard then
+					if userInput.KeyboardEnabled == false then
+						return
+					end
+					if Registry.resolvedInputMode == "Touch" and Input.getFocusedTextBox() ~= nil then
+						return
+					end
+				end
 				Registry.detectedInputMode = "Desktop"
 				syncResolvedMode()
 			end

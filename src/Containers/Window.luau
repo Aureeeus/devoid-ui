@@ -1404,7 +1404,12 @@ function Window.new(library: any, screenGui: ScreenGui, config: Types.WindowConf
 		MobileToggle.clampToViewport()
 		ActionDock.clampToViewport()
 		if closePopovers then
-			Overlay.closeActivePopover()
+			-- Mobile soft keyboards shrink ScreenGui.AbsoluteSize; keep focused popover TextBoxes alive instead of closing.
+			if Overlay.hasFocusedPopoverTextBox() then
+				Overlay.clampActivePopover(viewport)
+			else
+				Overlay.closeActivePopover()
+			end
 		end
 		isSyncingViewport = false
 	end

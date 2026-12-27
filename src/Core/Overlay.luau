@@ -93,12 +93,21 @@ function Overlay.bindTooltip(target: GuiObject, text: string?)
 	end))
 end
 
+local function disconnectPopoverInput(active: Registry.ActivePopover)
+	if active.inputConn then
+		active.inputConn:Disconnect()
+		active.inputConn = nil
+	end
+	active.lastInternalInput = nil
+end
+
 function Overlay.closeActivePopover(exceptContainer: GuiObject?)
 	Overlay.hideTooltip()
 	local active = Registry.activePopover
 	if not active or active.container == exceptContainer then
 		return
 	end
+	disconnectPopoverInput(active)
 	Registry.activePopover = nil
 	active.close()
 end
@@ -112,16 +121,27 @@ function Overlay.registerPopover(
 	Overlay.closeActivePopover(container)
 	-- Sink pointer clicks and holds on popovers that extend outside MainWindow bounds.
 	container.Active = true
-	Registry.activePopover = {
+	local entry: Registry.ActivePopover = {
 		container = container,
 		anchor = anchor,
 		anchorButton = anchorButton,
 		close = closeFn,
+		lastInternalInput = nil,
+		inputConn = nil,
 	}
+	-- Record direct/bubbled GuiObject presses on the container so mobile TextBox taps never misclassify as outside hits.
+	entry.inputConn = container.InputBegan:Connect(function(input: InputObject)
+		if Registry.activePopover == entry and Input.isDismissPointer(input.UserInputType) then
+			entry.lastInternalInput = input
+		end
+	end)
+	Registry.activePopover = entry
 end
 
 function Overlay.unregisterPopover(container: GuiObject)
-	if Registry.activePopover and Registry.activePopover.container == container then
+	local active = Registry.activePopover
+	if active and active.container == container then
+		disconnectPopoverInput(active)
 		Registry.activePopover = nil
 	end
 end
@@ -227,6 +247,52 @@ local function isPointInsideGui(point: Vector2 | Vector3, gui: GuiObject): boole
 	local pos = gui.AbsolutePosition
 	local size = gui.AbsoluteSize
 	return point.X >= pos.X and point.X <= pos.X + size.X and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
+end
+
+local function matchesAnchorPointer(anchorButton: Enum.UserInputType?, inputType: Enum.UserInputType): boolean
+	if anchorButton == nil or inputType == anchorButton then
+		return true
+	end
+	return (anchorButton == Enum.UserInputType.MouseButton1 and inputType == Enum.UserInputType.Touch)
+		or (anchorButton == Enum.UserInputType.Touch and inputType == Enum.UserInputType.MouseButton1)
+end
+
+function Overlay.hasFocusedPopoverTextBox(): boolean
+	local active = Registry.activePopover
+	if not active or active.container.Parent == nil or not active.container.Visible then
+		return false
+	end
+	local focused = Input.getFocusedTextBox()
+	if focused == nil then
+		return false
+	end
+	-- Walk .Parent directly so both real Roblox Instances and lightweight test doubles work uniformly.
+	local cursor: any = focused
+	while cursor ~= nil do
+		if cursor == active.container then
+			return true
+		end
+		cursor = cursor.Parent
+	end
+	return false
+end
+
+function Overlay.clampActivePopover(viewportSize: Vector2?)
+	local active = Registry.activePopover
+	local overlayLayer = Registry.overlayLayer
+	if not active or not overlayLayer or active.container.Parent == nil or not active.container.Visible then
+		return
+	end
+	local layerSize = viewportSize or Common.getViewportSize(overlayLayer) or overlayLayer.AbsoluteSize
+	local topSafeMargin = math.max(8, Layout.getTopSafeInset() + 8)
+	active.container.Position = Common.clampFramePosition(
+		active.container,
+		active.container.Position,
+		active.container.AbsoluteSize,
+		layerSize,
+		8,
+		topSafeMargin
+	)
 end
 
 function Overlay.init(screenGui: ScreenGui)
@@ -346,11 +412,11 @@ function Overlay.init(screenGui: ScreenGui)
 		if Input.isDismissPointer(input.UserInputType) then
 			local active = Registry.activePopover
 			if active and active.container.Parent ~= nil and active.container.Visible then
+				local recordedInternal = active.lastInternalInput == input
+				active.lastInternalInput = nil
 				-- Skip closing on matching pointer press over the anchor trigger so its click handler toggles cleanly.
-				local insideContainer = isPointInsideGui(input.Position, active.container)
-				local matchesAnchorButton = active.anchorButton == nil
-					or input.UserInputType == active.anchorButton
-					or (input.UserInputType == Enum.UserInputType.Touch and active.anchorButton == Enum.UserInputType.MouseButton1)
+				local insideContainer = recordedInternal or isPointInsideGui(input.Position, active.container)
+				local matchesAnchorButton = matchesAnchorPointer(active.anchorButton, input.UserInputType)
 				local insideTriggerAnchor = matchesAnchorButton
 					and active.anchor ~= nil
 					and active.anchor.Parent ~= nil
