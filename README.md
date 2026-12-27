@@ -208,7 +208,7 @@ Creates and mounts the primary `ScreenGui` (inside `WindowConfig.Parent`, `gethu
 | `InputMode` | `InputMode?` | `"Auto"` | Pointer/interaction mode (`"Auto" \| "Desktop" \| "Touch"`). |
 | `LongPressDuration` | `number?` | `0.42` | Stationary touch hold duration (`0.18`–`1.5`s) before a Slider opens numeric text entry. |
 | `TouchDragThreshold` | `number?` | `8` | Finger movement deadzone (`2`–`32`px) separating taps from drags. |
-| `ShowMinimizeButton` | `(boolean \| "Auto")?` | `"Auto"` | TopHeader vector minimize button (`"Auto"` shows on Touch, `true`/`false` overrides; `ShowCloseButton` kept as alias). |
+| `ShowMinimizeButton` | `(boolean \| "Auto")?` | `"Auto"` | TopHeader vector minimize button (`"Auto"` shows on Touch only when `MobileToggle` hides while open or is disabled; `true`/`false` overrides; `ShowCloseButton` kept as alias). |
 | `MobileToggle` | `(boolean \| MobileToggleMode \| MobileToggleConfig)?` | `"Auto"` | Floating draggable toggle button (`"Auto"` shows on Touch, `"Always"` / `true`, `"Never"` / `false`, or full config table). |
 | `ActionDock` | `(boolean \| ActionDockMode \| ActionDockConfig)?` | `"Auto"` | Floating on-screen quick-action bar for pinned `KeyPicker` binds (`"Auto"` shows on Touch when >=1 keybind is pinned). |
 | `LayoutMode` | `LayoutMode?` | `"Auto"` | Responsive layout breakpoint override (`"Auto" \| "Desktop" \| "Compact" \| "Mobile"`). |
@@ -803,7 +803,7 @@ DevoidUI classifies pointer mode (`"Desktop"` vs `"Touch"` via `UserInputService
 -- Configure floating toggle, quick-action dock, and phone breakpoints
 local Window = Library:CreateWindow({
 	Title = "devoid",
-	ShowMinimizeButton = "Auto", -- Shows TopHeader minimize button on Touch ("Always"/"Never"/boolean supported)
+	ShowMinimizeButton = "Auto", -- Shows automatically on Touch only if MobileToggle has HideWhenOpen = true or is disabled
 	MobileToggle = {
 		Enabled = "Auto", -- "Auto" | "Always" | "Never" | boolean
 		-- Defaults to embedded full-color DEVOID logo inside a 72x44 container (Text/Icon optional)
