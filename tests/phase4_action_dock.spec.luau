@@ -599,7 +599,7 @@ describe("Phase 4: ActionDock Pinning Lifecycle & Auto Visibility", function()
 		local keyOuterB = findDescendant(lblB.Container, function(c) return c.Name == "KeyPicker_BurstKey" end)
 		local keyBtnB = findDescendant(keyOuterB, function(c) return c.ClassName == "TextButton" end)
 		local overlayLayer = findDescendant(window.MainFrame.Parent, function(c) return c.Name == "OverlayLayer" end)
-		assertEqual(keyBtnB.Text, "dock", "Unpinned Touch KeyPicker badge should start with 'dock'")
+		assertEqual(keyBtnB.Text, "pin", "Unpinned Touch KeyPicker badge should start with 'pin'")
 		keyBtnB.MouseButton1Click:Fire()
 		local pinBtn = findDescendant(overlayLayer, function(c) return c.Name == "PinAction" end)
 		assertTrue(pinBtn ~= nil, "Touch KeyPicker popover must expose PinAction")
@@ -864,7 +864,7 @@ describe("Phase 4: Config Persistence (Serializer + SaveManager) & Unload Drain"
 		local kp2Badge = findDescendant(group.Body, function(c) return c.Name == "KeyPicker_NoclipKey" end)
 		local kp2Btn = findDescendant(kp2Badge, function(c) return c.ClassName == "TextButton" end)
 		assertEqual(kp1Btn.Text, "pinned", "SaveManager reload must refresh FlyKey Touch badge to 'pinned'")
-		assertEqual(kp2Btn.Text, "dock", "SaveManager reload must refresh NoclipKey Touch badge to 'dock'")
+		assertEqual(kp2Btn.Text, "pin", "SaveManager reload must refresh NoclipKey Touch badge to 'pin'")
 		assertEqual(#Library:GetPinnedActions(), 1, "GetPinnedActions should reflect reloaded pins")
 
 		-- Verify Unload drains active Hold touch without leaving stuck state or dangling signals
