@@ -767,8 +767,8 @@ describe("Phase 1: Slider 3-State Touch FSM & Desktop Parity", function()
 	end)
 end)
 
-describe("Phase 1: KeyPicker Touch Popover & No-Trap Input", function()
-	test("opens touch mode+action popover in Touch mode, clears key, and cancels bind-key on Touch without trapping", function()
+describe("Phase 1: KeyPicker Touch Dock Pill, Live Mode Transitions & Popover", function()
+	test("renders touch dock/pinned pill while preserving desktop bind, switches live, and omits desktop-only popover actions", function()
 		resetEnvForTest(true, false)
 		local Library = loadDevoidBundle(env)
 		local window = Library:CreateWindow({
@@ -780,55 +780,106 @@ describe("Phase 1: KeyPicker Touch Popover & No-Trap Input", function()
 		local group = tab:AddLeftGroupbox("Binds")
 		local toggle = group:AddToggle("Fly", { Text = "Fly", Default = false })
 		local keyPicker = toggle:AddKeyPicker("FlyKey", {
-			Default = "F",
+			Default = "F6",
 			Mode = "Toggle",
 			SyncToggleState = true,
 		})
+		local desktopOnly = group:AddToggle("SilentOnly", { Text = "NoUI", Default = false }):AddKeyPicker("NoUiKey", {
+			Default = "RightShift",
+			Mode = "Hold",
+			PinToMobile = true,
+			NoUI = true,
+		})
 
 		local keyOuter = findDescendant(toggle.Container, function(c) return c.Name == "KeyPicker_FlyKey" end)
+		local keyInner = findDescendant(keyOuter, function(c) return c.Name == "BoxInner" or c.ClassName == "Frame" end)
+		local keyStroke = findDescendant(keyOuter, function(c) return c.ClassName == "UIStroke" and c.Parent == keyOuter end)
 		local keyButton = findDescendant(keyOuter, function(c) return c.ClassName == "TextButton" end)
 		local overlayLayer = findDescendant(window.MainFrame.Parent, function(c) return c.Name == "OverlayLayer" end)
 
-		-- Tapping KeyPicker in Touch mode opens mode+action popover instead of '...' trap
+		local noUiOuter = findDescendant(group.Body, function(c) return c.Name == "KeyPicker_NoUiKey" end)
+		local noUiButton = findDescendant(noUiOuter, function(c) return c.ClassName == "TextButton" end)
+
+		-- 1. Initial Touch startup renders 'dock' (not 'f6') while preserving desktop keyPicker.Value
+		assertEqual(keyButton.Text, "dock", "Initial Touch KeyPicker must show 'dock', never raw bind name")
+		assertEqual(keyPicker.Value, "F6", "Touch display must preserve desktop Value 'F6' in memory")
+		assertEqual(keyButton.TextColor3, Library.Theme.Current.TextSecondary, "Unpinned touch pill should use TextSecondary")
+		assertEqual(keyStroke.Color, Library.Theme.getColor("BorderOuter"), "Unpinned touch pill should use BorderOuter")
+
+		-- NoUI keypickers remain ineligible for ActionDock and never flash raw key names on Touch
+		assertFalse(desktopOnly:IsPinned(), "NoUI KeyPicker must stay ineligible for ActionDock pinning")
+		assertEqual(noUiButton.Text, "hold", "NoUI KeyPicker on Touch should show mode instead of raw 'RightShift'")
+
+		-- 2. Tapping KeyPicker opens Touch popover with modes + touch-sized PinAction, zero BindKeyAction/ClearKeyAction
 		keyButton.MouseButton1Click:Fire()
-		assertEqual(keyButton.Text, "f", "Touch tap must not trap KeyPicker in '...' listening state")
+		assertEqual(keyButton.Text, "dock", "Touch tap must not trap KeyPicker in '...' listening state")
 
 		local holdBtn = findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Text == "hold" end)
+		local pinBtn = findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Name == "PinAction" end)
 		local bindBtn = findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Name == "BindKeyAction" end)
 		local clearBtn = findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Name == "ClearKeyAction" end)
-		assertTrue(holdBtn ~= nil and bindBtn ~= nil and clearBtn ~= nil, "Touch KeyPicker popover must show modes, bind key, and clear")
+		assertTrue(holdBtn ~= nil and pinBtn ~= nil, "Touch KeyPicker popover must expose mode choices and PinAction")
+		assertEqual(holdBtn.Size.Y.Offset, 28, "Touch mode popover items must scale to 28px Touch density height")
+		assertEqual(pinBtn.Text, "pin to dock", "Unpinned Touch popover must offer 'pin to dock'")
+		assertNil(bindBtn, "Touch popover must omit desktop BindKeyAction")
+		assertNil(clearBtn, "Touch popover must omit desktop ClearKeyAction")
 
-		-- Select 'hold' mode
+		-- Select 'hold' mode -> Mode updates and popover closes
 		holdBtn.MouseButton1Click:Fire()
 		assertEqual(keyPicker.Mode, "Hold", "Selecting mode in touch popover should update Mode to Hold")
 
-		-- Re-open and tap 'clear'
+		-- Pin via Touch popover -> badge transitions immediately to highlighted 'pinned'
 		keyButton.MouseButton1Click:Fire()
-		clearBtn = findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Name == "ClearKeyAction" end)
-		clearBtn.MouseButton1Click:Fire()
-		assertEqual(keyPicker.Value, "None", "Clear action should reset KeyPicker to 'None'")
-		assertEqual(keyButton.Text, "none", "Badge text should update to 'none'")
+		pinBtn = findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Name == "PinAction" end)
+		pinBtn.MouseButton1Click:Fire()
+		assertTrue(keyPicker:IsPinned(), "Clicking PinAction must pin KeyPicker")
+		assertEqual(keyButton.Text, "pinned", "Pinned Touch KeyPicker pill must render 'pinned'")
+		assertEqual(keyButton.TextColor3, Library.Theme.Current.AccentPrimary, "Pinned pill text must highlight AccentPrimary")
+		assertEqual(keyStroke.Color, Library.Theme.Current.AccentPrimary, "Pinned pill border must highlight AccentPrimary")
+		assertEqual(keyInner.BackgroundColor3, Library.Theme.Current.BgHover, "Pinned pill surface must highlight BgHover")
 
-		-- Re-open and tap 'bind key', then verify Touch input cancels listening safely
-		keyButton.MouseButton1Click:Fire()
-		bindBtn = findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Name == "BindKeyAction" end)
-		bindBtn.MouseButton1Click:Fire()
-		assertEqual(keyButton.Text, "...", "Bind Key action should enter listening state for external keyboards")
+		-- MouseLeave on Touch must not strip pinned AccentPrimary border highlight
+		keyButton.MouseLeave:Fire()
+		assertEqual(keyStroke.Color, Library.Theme.Current.AccentPrimary, "MouseLeave in Touch mode must preserve pinned AccentPrimary border")
 
-		serviceInstances.UserInputService.InputBegan:Fire(makeTouchInput(50, 50), false)
-		assertEqual(keyButton.Text, "none", "Touch input while listening must exit '...' cleanly without binding Touch")
+		-- Programmatic SetPinned(false) reverts pill cleanly back to 'dock'
+		keyPicker:SetPinned(false)
+		assertEqual(keyButton.Text, "dock", "Unpinning must revert Touch pill back to 'dock'")
+		assertEqual(keyButton.TextColor3, Library.Theme.Current.TextSecondary, "Unpinned pill must restore TextSecondary")
 
-		-- Verify Desktop mode still enters listening directly on tap
+		-- NoUI popover on Touch omits PinAction
+		noUiButton.MouseButton1Click:Fire()
+		assertNil(findDescendant(overlayLayer, function(c) return c.Name == "PinAction" end), "NoUI popover must omit PinAction")
+
+		-- 3. Live Desktop <-> Touch switching: Desktop restores 'f6' and enters listening; switching to Touch cancels '...' + closes popover cleanly
+		Library:SetInputMode("Desktop")
+		assertEqual(keyButton.Text, "f6", "Switching to Desktop must restore saved 'f6' bind label")
+
+		-- Desktop right-click mode popover closes automatically when switching live into Touch
+		keyButton.MouseButton2Click:Fire()
+		assertTrue(findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Text == "keypress" end) ~= nil, "Desktop mode popover should open")
+		Library:SetInputMode("Touch")
+		assertNil(findDescendant(overlayLayer, function(c) return c.ClassName == "TextButton" and c.Text == "keypress" end), "Switching to Touch must dismiss open Desktop mode popover")
+
+		-- Switching into Touch while listening cancels '...' and renders touch pill immediately
 		Library:SetInputMode("Desktop")
 		keyButton.MouseButton1Click:Fire()
 		assertEqual(keyButton.Text, "...", "Desktop click should enter '...' listening state directly")
+		Library:SetInputMode("Touch")
+		assertEqual(keyButton.Text, "dock", "Switching to Touch must cancel listening '...' and restore touch pill")
+		Library:SetInputMode("Desktop")
+		keyButton.MouseButton1Click:Fire()
 		serviceInstances.UserInputService.InputBegan:Fire({
 			UserInputType = env.Enum.UserInputType.Keyboard,
 			KeyCode = env.Enum.KeyCode.G,
 		}, false)
 		assertEqual(keyPicker.Value, "G", "Desktop keyboard capture should bind 'G'")
+		assertEqual(keyButton.Text, "g", "Desktop badge should show new 'g' key")
 
 		Library:Unload()
+		for _, sig in activeSignals do
+			assertFalse(sig.Connected, "Unload must disconnect all tracked signals cleanly")
+		end
 	end)
 end)
 

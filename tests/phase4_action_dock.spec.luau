@@ -599,6 +599,7 @@ describe("Phase 4: ActionDock Pinning Lifecycle & Auto Visibility", function()
 		local keyOuterB = findDescendant(lblB.Container, function(c) return c.Name == "KeyPicker_BurstKey" end)
 		local keyBtnB = findDescendant(keyOuterB, function(c) return c.ClassName == "TextButton" end)
 		local overlayLayer = findDescendant(window.MainFrame.Parent, function(c) return c.Name == "OverlayLayer" end)
+		assertEqual(keyBtnB.Text, "dock", "Unpinned Touch KeyPicker badge should start with 'dock'")
 		keyBtnB.MouseButton1Click:Fire()
 		local pinBtn = findDescendant(overlayLayer, function(c) return c.Name == "PinAction" end)
 		assertTrue(pinBtn ~= nil, "Touch KeyPicker popover must expose PinAction")
@@ -606,6 +607,7 @@ describe("Phase 4: ActionDock Pinning Lifecycle & Auto Visibility", function()
 		pinBtn.MouseButton1Click:Fire()
 
 		assertTrue(kpB:IsPinned(), "BurstKey should become pinned after tapping PinAction")
+		assertEqual(keyBtnB.Text, "pinned", "Pinned Touch KeyPicker badge should update immediately to 'pinned'")
 		assertEqual(#Library:GetPinnedActions(), 2, "Expected 2 pinned actions")
 		assertTrue(findDescendant(dockFrame, function(c) return c.Name == "ActionChip_BurstKey" end) ~= nil, "BurstKey chip must be mounted")
 
@@ -850,11 +852,19 @@ describe("Phase 4: Config Persistence (Serializer + SaveManager) & Unload Drain"
 		assertTrue(okLegacy, "Loading legacy config without pinned field should succeed")
 		assertFalse(kp1:IsPinned(), "Legacy KeyPicker entry without pinned must default to unpinned")
 
-		-- Reload saved config -> restores FlyKey pinned and NoclipKey unpinned
+		-- Reload saved config -> restores FlyKey pinned and NoclipKey unpinned, preserving keys and updating Touch pills
 		local okReload = saveMgr:Load("mobile_dock")
 		assertTrue(okReload, "Reloading mobile_dock config should succeed")
 		assertTrue(kp1:IsPinned(), "Reloaded config must restore FlyKey pinned = true")
 		assertFalse(kp2:IsPinned(), "Reloaded config must keep NoclipKey pinned = false")
+		assertEqual(kp1.Value, "F", "Reloaded config must preserve desktop keybind 'F' in memory")
+		assertEqual(kp2.Value, "N", "Reloaded config must preserve desktop keybind 'N' in memory")
+		local kp1Badge = findDescendant(group.Body, function(c) return c.Name == "KeyPicker_FlyKey" end)
+		local kp1Btn = findDescendant(kp1Badge, function(c) return c.ClassName == "TextButton" end)
+		local kp2Badge = findDescendant(group.Body, function(c) return c.Name == "KeyPicker_NoclipKey" end)
+		local kp2Btn = findDescendant(kp2Badge, function(c) return c.ClassName == "TextButton" end)
+		assertEqual(kp1Btn.Text, "pinned", "SaveManager reload must refresh FlyKey Touch badge to 'pinned'")
+		assertEqual(kp2Btn.Text, "dock", "SaveManager reload must refresh NoclipKey Touch badge to 'dock'")
 		assertEqual(#Library:GetPinnedActions(), 1, "GetPinnedActions should reflect reloaded pins")
 
 		-- Verify Unload drains active Hold touch without leaving stuck state or dangling signals
