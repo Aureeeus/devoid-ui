@@ -1047,6 +1047,7 @@ function Pickers.createColorPickerAttachment(
 		}, "Mono") :: TextBox
 		Common.applyTextStroke(hexInput)
 		Common.bindHoverHighlight(hexInput, hexStroke, "AccentPrimary")
+		Overlay.bindPopoverTextBox(pickerOuter, hexInput)
 
 		local _, rgbInner, rgbStroke = Common.createLinoriaBox(
 			pickerInner,
@@ -1072,6 +1073,7 @@ function Pickers.createColorPickerAttachment(
 		}, "Mono") :: TextBox
 		Common.applyTextStroke(rgbInput)
 		Common.bindHoverHighlight(rgbInput, rgbStroke, "AccentPrimary")
+		Overlay.bindPopoverTextBox(pickerOuter, rgbInput)
 
 		local function createActionButton(name: string, labelText: string, width: number, xOffset: number): TextButton
 			local _, actionInner, actionStroke = Common.createLinoriaBox(

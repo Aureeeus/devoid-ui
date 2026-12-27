@@ -597,6 +597,7 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 			if config.FilterTextSize ~= nil then
 				Theme.setInstanceTextSize(searchBox :: TextBox, config.FilterTextSize, true)
 			end
+			Overlay.bindPopoverTextBox(listOuter, searchBox :: TextBox)
 		end
 
 		local optionTextSize = Theme.getScaledTextSize(12, if activeFontRole then nil else "Label", activeTextSize)
