@@ -64,7 +64,7 @@ function Pickers.createKeyPickerAttachment(
 		Mode = defaultMode,
 		Default = defaultKey,
 		SyncToggleState = config.SyncToggleState == true,
-		Pinned = config.PinToMobile == true,
+		Pinned = (config.PinToMobile == true) and not (config.NoUI == true),
 		NoUI = config.NoUI == true,
 		Ignore = config.Ignore,
 		Changed = nil,
@@ -92,13 +92,11 @@ function Pickers.createKeyPickerAttachment(
 		AutomaticSize = Enum.AutomaticSize.X,
 		BackgroundTransparency = 1,
 		AutoButtonColor = false,
-		Text = Common.formatKeyName(defaultKey),
+		Text = "",
 		TextSize = 11,
 		ZIndex = Registry.zLayers.Base + 4,
 		Parent = pickInner,
-	}, {
-		TextColor3 = "TextPrimary",
-	}, "Mono") :: TextButton
+	}, nil, "Mono") :: TextButton
 	Common.applyTextStroke(pickButton)
 	local activeTextSize = config.TextSize
 	local activeFontRole = config.FontRole
@@ -117,23 +115,56 @@ function Pickers.createKeyPickerAttachment(
 	Theme.registerTextLayoutCallback(pickOuter, syncKeyPickerHeight)
 
 	Common.bindHoverHighlight(pickButton, pickStroke, "AccentPrimary", function()
-		return not isListening
+		return Input.hasHoverPointer() and not isListening
 	end)
 	Overlay.bindTooltip(pickButton, config.Tooltip)
 
-	local function refreshBadgeText()
-		if isListening then
-			pickButton.Text = "..."
-			Theme.register(pickButton, { TextColor3 = "AccentPrimary" })
-			Common.tweenBorderToken(pickStroke, "Color", "AccentPrimary")
-			Overlay.tweenTheme(pickInner, { BackgroundColor3 = "BgHover" }, 0.10)
+	local function refreshBadgeText(instant: boolean?)
+		local nextText: string
+		local textToken: string
+		local borderToken: string
+		local bgToken: string
+
+		if Input.isTouchMode() then
+			if keyPicker.NoUI then
+				nextText = Common.formatText(tostring(keyPicker.Mode))
+				textToken = "TextSecondary"
+				borderToken = "BorderOuter"
+				bgToken = "BgSurface"
+			elseif keyPicker.Pinned then
+				nextText = Common.formatText("pinned")
+				textToken = "AccentPrimary"
+				borderToken = "AccentPrimary"
+				bgToken = "BgHover"
+			else
+				nextText = Common.formatText("dock")
+				textToken = "TextSecondary"
+				borderToken = "BorderOuter"
+				bgToken = "BgSurface"
+			end
+		elseif isListening then
+			nextText = "..."
+			textToken = "AccentPrimary"
+			borderToken = "AccentPrimary"
+			bgToken = "BgHover"
 		else
-			pickButton.Text = Common.formatKeyName(keyPicker.Value)
-			Theme.register(pickButton, { TextColor3 = "TextPrimary" })
-			Common.tweenBorderToken(pickStroke, "Color", "BorderOuter")
-			Overlay.tweenTheme(pickInner, { BackgroundColor3 = "BgSurface" }, 0.10)
+			nextText = Common.formatKeyName(keyPicker.Value)
+			textToken = "TextPrimary"
+			borderToken = "BorderOuter"
+			bgToken = "BgSurface"
+		end
+
+		pickButton.Text = nextText
+		Theme.register(pickButton, { TextColor3 = textToken })
+		if instant then
+			Theme.register(pickStroke, { Color = borderToken })
+			Theme.register(pickInner, { BackgroundColor3 = bgToken })
+		else
+			Common.tweenBorderToken(pickStroke, "Color", borderToken)
+			Overlay.tweenTheme(pickInner, { BackgroundColor3 = bgToken }, 0.10)
 		end
 	end
+	refreshBadgeText(true)
 
 	keyPicker._setActiveFromToggle = function(active: boolean)
 		if keyPicker.Mode == "Always" then
@@ -167,6 +198,7 @@ function Pickers.createKeyPickerAttachment(
 
 	local function setMode(newMode: string)
 		applyModeTransition(newMode)
+		refreshBadgeText()
 		Hud.updateKeybind(keyPicker)
 		ActionDock.syncKeybind(keyPicker)
 		Registry.notifyDependents(keyPicker)
@@ -229,12 +261,16 @@ function Pickers.createKeyPickerAttachment(
 	end
 
 	function keyPicker:SetPinned(pinned: boolean)
+		if keyPicker.NoUI then
+			return
+		end
 		local nextPinned = pinned == true
 		if keyPicker.Pinned == nextPinned then
 			return
 		end
 		keyPicker.Pinned = nextPinned
 		ActionDock.syncKeybind(keyPicker)
+		refreshBadgeText()
 	end
 
 	function keyPicker:IsPinned(): boolean
@@ -305,6 +341,9 @@ function Pickers.createKeyPickerAttachment(
 	end
 
 	local function enterListeningMode()
+		if Input.isTouchMode() then
+			return
+		end
 		Overlay.closeActivePopover()
 		Shared.cancelActiveKeyPickerListener()
 		isListening = true
@@ -398,7 +437,11 @@ function Pickers.createKeyPickerAttachment(
 		closeActiveModeMenu = closePopover
 		Overlay.registerPopover(modeOuter, closePopover, pickButton, anchorButton or Enum.UserInputType.MouseButton2)
 
-		local modeOptionHeight = Common.computeLineHeight(Theme.getScaledTextSize(11), 7, 18)
+		local modeOptionHeight = Common.computeLineHeight(
+			Theme.getScaledTextSize(11),
+			7,
+			if includeTouchActions then Layout.getDensityMetrics().dropdownOptionMinHeight else 18
+		)
 		for _, modeName in allowedModes do
 			local isSelected = keyPicker.Mode == modeName
 			local optionButton = Theme.create("TextButton", {
@@ -423,7 +466,7 @@ function Pickers.createKeyPickerAttachment(
 			end)
 		end
 
-		if includeTouchActions then
+		if includeTouchActions and not keyPicker.NoUI then
 			Theme.create("Frame", {
 				Size = UDim2.new(1, 0, 0, 1),
 				BorderSizePixel = 0,
@@ -433,39 +476,49 @@ function Pickers.createKeyPickerAttachment(
 				BackgroundColor3 = "BorderSubtle",
 			})
 
-			local function addUtilityAction(name: string, labelText: string, onClick: () -> ())
-				local actionButton = Theme.create("TextButton", {
-					Name = name,
-					Size = UDim2.new(1, 0, 0, modeOptionHeight),
-					AutoButtonColor = false,
-					BackgroundTransparency = 1,
-					Text = Common.formatText(labelText),
-					TextSize = 11,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					ZIndex = Registry.zLayers.Popover + 2,
-					Parent = modeInner,
-				}, {
-					TextColor3 = "TextSecondary",
-				}, "Primary") :: TextButton
-				Common.applyTextStroke(actionButton)
-				Common.addPadding(actionButton, 0, 6, 0, 6)
-				actionButton.MouseButton1Click:Connect(function()
-					Shared.dismissRegisteredPopover(modeOuter, closePopover)
-					onClick()
-				end)
-			end
-
-			addUtilityAction("PinAction", if keyPicker.Pinned then "unpin" else "pin to dock", function()
+			local actionButton = Theme.create("TextButton", {
+				Name = "PinAction",
+				Size = UDim2.new(1, 0, 0, modeOptionHeight),
+				AutoButtonColor = false,
+				BackgroundTransparency = 1,
+				Text = Common.formatText(if keyPicker.Pinned then "unpin" else "pin to dock"),
+				TextSize = 11,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				ZIndex = Registry.zLayers.Popover + 2,
+				Parent = modeInner,
+			}, {
+				TextColor3 = "TextSecondary",
+			}, "Primary") :: TextButton
+			Common.applyTextStroke(actionButton)
+			Common.addPadding(actionButton, 0, 6, 0, 6)
+			actionButton.MouseButton1Click:Connect(function()
+				Shared.dismissRegisteredPopover(modeOuter, closePopover)
 				keyPicker:SetPinned(not keyPicker.Pinned)
-			end)
-			addUtilityAction("BindKeyAction", "bind key", enterListeningMode)
-			addUtilityAction("ClearKeyAction", "clear", function()
-				keyPicker:SetValue({ "None", keyPicker.Mode })
 			end)
 		end
 
 		Overlay.placeBelowAnchor(modeOuter, pickOuter, 44)
 		Overlay.animatePopoverIn(modeOuter)
+	end
+
+	local unsubscribeInputMode: (() -> ())? = Input.onModeChanged(function(nextMode)
+		if nextMode == "Touch" and isListening then
+			Shared.cancelActiveKeyPickerListener()
+		end
+		Shared.dismissRegisteredPopover(activeModeOuter, closeActiveModeMenu)
+		refreshBadgeText(true)
+	end)
+
+	local function cleanupInputSubscription()
+		if unsubscribeInputMode ~= nil then
+			unsubscribeInputMode()
+			unsubscribeInputMode = nil
+		end
+	end
+
+	table.insert(Registry.unloadCallbacks, cleanupInputSubscription)
+	if (pickOuter :: any).Destroying ~= nil then
+		Registry.trackSignal((pickOuter :: any).Destroying:Connect(cleanupInputSubscription))
 	end
 
 	pickButton.MouseButton1Click:Connect(function()
