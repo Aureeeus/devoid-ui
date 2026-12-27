@@ -114,6 +114,8 @@ local function resetMockTimers()
 	nextTimerId = 0
 end
 
+local focusedTextBox: any = nil
+
 local function makeMockInstance(className: string)
 	local instanceSignals = {}
 	local propertySignals: { [string]: any } = {}
@@ -225,6 +227,13 @@ local function makeMockInstance(className: string)
 	end
 	function instance:CaptureFocus()
 		self._capturedFocus = true
+	end
+	function instance:ReleaseFocus(submitted: boolean?)
+		self._releasedFocus = true
+		if focusedTextBox == self then
+			focusedTextBox = nil
+		end
+		self.FocusLost:Fire(submitted == true)
 	end
 	function instance:Destroy()
 		if self.Destroyed then
@@ -390,7 +399,6 @@ env.task = {
 
 local guidCounter = 0
 local lastClipboardText = ""
-local focusedTextBox: any = nil
 local mockGuiInset = { X = 0, Y = 0 }
 local mockPlayers = { { Name = "LocalTester" } }
 local serviceInstances: { [string]: any } = {
@@ -1176,12 +1184,108 @@ describe("Phase 1: Mobile Soft-Keyboard & Popover TextBox Focus Retention", func
 		assertFalse(pickerOuter.Destroyed, "Soft-keyboard resize while hexInput is focused must NOT dismiss ColorPicker")
 
 		hexInput.Text = "#00ff00"
+		focusedTextBox = nil
 		hexInput.FocusLost:Fire(true)
 		assertAlmostEqual(cp.Value.G, 1, 0.01, "Submitting hexInput should update ColorPicker Green channel")
 
-		focusedTextBox = nil
+		-- Restoring viewport height after keyboard Done must keep ColorPicker open
+		screenGui.AbsoluteSize = { X = 844, Y = 390 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		assertFalse(pickerOuter.Destroyed, "Keyboard close viewport restore after hexInput Done must NOT close ColorPicker")
+
 		serviceInstances.UserInputService.InputBegan:Fire(makeTouchInput(500, 300), false)
-		assertTrue(pickerOuter.Destroyed, "Tapping outside ColorPicker after losing focus must close popover cleanly")
+		assertTrue(pickerOuter.Destroyed, "Tapping outside ColorPicker after keyboard closes must close popover cleanly")
+
+		Library:Unload()
+	end)
+
+	test("preserves Dropdown searchBox string and stays open on keyboard Done or tapping away in Touch mode", function()
+		resetEnvForTest(true, false, false)
+		local Library = loadDevoidBundle(env)
+		local window = Library:CreateWindow({ Title = "TapAwayDropdown", AutoShow = true, FlipAnimation = false })
+		local screenGui = window.MainFrame.Parent
+		screenGui.AbsoluteSize = { X = 844, Y = 390 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+
+		local tab = window:AddTab("Combat")
+		local group = tab:AddLeftGroupbox("Aim")
+		local drop = group:AddDropdown("Parts", {
+			Values = { "Head", "Torso", "UpperTorso", "LeftArm", "RightArm", "LeftLeg", "RightLeg" },
+			Default = 1,
+			Text = "Target",
+		})
+
+		local overlayLayer = findDescendant(screenGui, function(c) return c.Name == "OverlayLayer" end)
+		local triggerBtn = findDescendant(drop.Container, function(c) return c.ClassName == "TextButton" end)
+		triggerBtn.AbsolutePosition = { X = 40, Y = 110 }
+		triggerBtn.AbsoluteSize = { X = 220, Y = 28 }
+		triggerBtn.MouseButton1Click:Fire()
+
+		local searchBox = findDescendant(overlayLayer, function(c) return c.ClassName == "TextBox" and not c.Destroyed end)
+		local listOuter = searchBox.Parent.Parent.Parent.Parent
+		listOuter.AbsolutePosition = { X = 40, Y = 140 }
+		listOuter.AbsoluteSize = { X = 220, Y = 200 }
+
+		-- 1. Focus searchBox, open soft keyboard, type query, then press Enter/Done
+		focusedTextBox = searchBox
+		searchBox.Focused:Fire()
+		screenGui.AbsoluteSize = { X = 844, Y = 195 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		searchBox.Text = "torso"
+
+		focusedTextBox = nil
+		searchBox.FocusLost:Fire(true)
+		screenGui.AbsoluteSize = { X = 844, Y = 390 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		assertFalse(listOuter.Destroyed, "Pressing keyboard Done must NOT auto-close Dropdown when viewport restores")
+		assertEqual(searchBox.Text, "torso", "Typed filter string must remain in searchBox after pressing Done")
+
+		local scrollInst = findDescendant(overlayLayer, function(c) return c.ClassName == "ScrollingFrame" and not c.Destroyed end)
+		local headRow = findDescendant(scrollInst, function(c) return c.ClassName == "TextButton" and string.lower(c.Text) == "head" end)
+		local torsoRow = findDescendant(scrollInst, function(c) return c.ClassName == "TextButton" and string.lower(c.Text) == "torso" end)
+		assertFalse(headRow.Visible, "Non-matching row must remain filtered out")
+		assertTrue(torsoRow.Visible, "Matching row must remain visible so user can pick after Done")
+
+		-- 2. Tap away from keyboard (Order 1: InputBegan fires while searchBox is still focused)
+		focusedTextBox = searchBox
+		searchBox._releasedFocus = false
+		searchBox.Focused:Fire()
+		screenGui.AbsoluteSize = { X = 844, Y = 195 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+
+		serviceInstances.UserInputService.InputBegan:Fire(makeTouchInput(500, 300), false)
+		assertTrue(searchBox._releasedFocus, "Tapping away from active TextBox should dismiss soft keyboard via ReleaseFocus")
+		assertNil(focusedTextBox, "ReleaseFocus should clear focusedTextBox")
+		assertFalse(listOuter.Destroyed, "First tap away from keyboard must NOT auto-close Dropdown")
+		assertEqual(searchBox.Text, "torso", "Typed string must remain in searchBox after tapping away")
+
+		screenGui.AbsoluteSize = { X = 844, Y = 390 }
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		assertFalse(listOuter.Destroyed, "Restoring viewport after tapping away must NOT auto-close Dropdown")
+
+		-- Now that keyboard is dismissed, tapping outside closes Dropdown cleanly
+		serviceInstances.UserInputService.InputBegan:Fire(makeTouchInput(500, 300), false)
+		assertTrue(listOuter.Destroyed, "Second outside tap after keyboard hides should close Dropdown")
+
+		-- 3. Tap away from keyboard (Order 2: FocusLost(false) blurs TextBox right before same-frame InputBegan)
+		triggerBtn.MouseButton1Click:Fire()
+		local searchBox2 = findDescendant(overlayLayer, function(c) return c.ClassName == "TextBox" and not c.Destroyed end)
+		local listOuter2 = searchBox2.Parent.Parent.Parent.Parent
+		listOuter2.AbsolutePosition = { X = 40, Y = 140 }
+		listOuter2.AbsoluteSize = { X = 220, Y = 200 }
+
+		focusedTextBox = searchBox2
+		searchBox2.Focused:Fire()
+		searchBox2.Text = "arm"
+		focusedTextBox = nil
+		searchBox2.FocusLost:Fire(false)
+		serviceInstances.UserInputService.InputBegan:Fire(makeTouchInput(500, 300), false)
+		assertFalse(listOuter2.Destroyed, "Same-frame FocusLost(false) + outside Touch must dismiss keyboard without closing Dropdown")
+		assertEqual(searchBox2.Text, "arm", "Typed string must remain across same-frame blur + Touch")
+
+		advanceMockClock(0)
+		serviceInstances.UserInputService.InputBegan:Fire(makeTouchInput(500, 300), false)
+		assertTrue(listOuter2.Destroyed, "Next-frame outside Touch must close Dropdown after keyboard blur")
 
 		Library:Unload()
 	end)
