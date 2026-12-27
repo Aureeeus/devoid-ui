@@ -546,10 +546,16 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 		listInner.ClipsDescendants = true
 		Common.addListLayout(listInner, 1)
 
+		local densityMetrics = Layout.getDensityMetrics()
 		activeListOuter = listOuter
 		Overlay.tween(chevron, 0.12, { Rotation = 180 })
 		Common.tweenBorderToken(dropdownStroke, "Color", "AccentPrimary")
-		Overlay.registerPopover(listOuter, closeMenu, trigger, Enum.UserInputType.MouseButton1)
+		Overlay.registerPopover(
+			listOuter,
+			closeMenu,
+			trigger,
+			Input.getPrimaryPointerType()
+		)
 
 		local searchBox: TextBox? = nil
 		local filterHeight = 0
@@ -559,7 +565,7 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 			if type(config.FilterHeight) == "number" and config.FilterHeight == config.FilterHeight then
 				filterHeight = math.clamp(math.round(config.FilterHeight), 16, 48)
 			else
-				filterHeight = Common.computeLineHeight(filterTextSize, 9, 20)
+				filterHeight = Common.computeLineHeight(filterTextSize, 9, densityMetrics.boxMinHeight)
 			end
 			local filterOuter, filterInner = Common.createLinoriaBox(
 				listInner,
@@ -574,6 +580,7 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 			searchBox = Theme.create("TextBox", {
 				Position = UDim2.fromOffset(6, 0),
 				Size = UDim2.new(1, -12, 1, 0),
+				Active = true,
 				BackgroundTransparency = 1,
 				ClearTextOnFocus = false,
 				PlaceholderText = Common.formatText(config.FilterPlaceholder or "filter..."),
@@ -593,7 +600,6 @@ function Dropdown.addDropdown(widgetContext: Shared.WidgetContext, idx: string, 
 		end
 
 		local optionTextSize = Theme.getScaledTextSize(12, if activeFontRole then nil else "Label", activeTextSize)
-		local densityMetrics = Layout.getDensityMetrics()
 		local optionHeight = Common.computeLineHeight(optionTextSize, 8, densityMetrics.dropdownOptionMinHeight)
 		local function computeScrollHeight(): number
 			local rawHeight = math.min(maxVisibleItems * optionHeight, math.max(optionHeight, #dropdownObject.Values * optionHeight))

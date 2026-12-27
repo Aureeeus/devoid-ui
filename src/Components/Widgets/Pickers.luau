@@ -861,10 +861,15 @@ function Pickers.createColorPickerAttachment(
 			BackgroundColor3 = "AccentPrimary",
 		})
 
-		registerColorPopover(pickerOuter, "picker", Enum.UserInputType.MouseButton1, function()
-			activePickerTitle = nil
-			Registry.endDrag(pickerOuter)
-		end)
+		registerColorPopover(
+			pickerOuter,
+			"picker",
+			Input.getPrimaryPointerType(),
+			function()
+				activePickerTitle = nil
+				Registry.endDrag(pickerOuter)
+			end
+		)
 
 		if hasTitle then
 			local pickerTitle = Theme.create("TextLabel", {
@@ -1030,6 +1035,7 @@ function Pickers.createColorPickerAttachment(
 		local hexInput = Theme.create("TextBox", {
 			Position = UDim2.fromOffset(4, 0),
 			Size = UDim2.new(1, -8, 1, 0),
+			Active = true,
 			BackgroundTransparency = 1,
 			ClearTextOnFocus = false,
 			Text = "#" .. string.lower(Serializer.rgbToHex(colorPicker.Value)),
@@ -1054,6 +1060,7 @@ function Pickers.createColorPickerAttachment(
 		local rgbInput = Theme.create("TextBox", {
 			Position = UDim2.fromOffset(4, 0),
 			Size = UDim2.new(1, -8, 1, 0),
+			Active = true,
 			BackgroundTransparency = 1,
 			ClearTextOnFocus = false,
 			Text = formatRgbString(colorPicker.Value),
