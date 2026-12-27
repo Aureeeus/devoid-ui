@@ -94,8 +94,6 @@ export type MobileToggleConfig = {
 	Text: string?,
 	Icon: string?,
 	IconColor: Color3?,
-	ShowDot: boolean?,
-	DotColor: Color3?,
 	AccentColor: Color3?,
 	Position: UDim2?,
 	Size: Vector2?,
