@@ -127,7 +127,7 @@ function Pickers.createKeyPickerAttachment(
 
 		if Input.isTouchMode() then
 			nextText = Common.formatText(
-				if keyPicker.NoUI then tostring(keyPicker.Mode) elseif keyPicker.Pinned then "pinned" else "dock"
+				if keyPicker.NoUI then tostring(keyPicker.Mode) elseif keyPicker.Pinned then "pinned" else "pin"
 			)
 			textToken = "TextSecondary"
 			borderToken = "BorderOuter"
