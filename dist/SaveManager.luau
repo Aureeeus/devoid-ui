@@ -20,18 +20,60 @@ __modules["Core/Services"] = function()
 	-- Isolate SUNC executor globals and official aliases once at the adapter boundary.
 	local clonerefApi: any = cloneref or clonereference
 	local gethuiApi: any = gethui or get_hidden_gui
-	local getcustomassetApi: any = getcustomasset
+	local getcustomassetApi: any = if type(getcustomasset) == "function"
+		then getcustomasset
+		elseif type(getsynasset) == "function" then getsynasset
+		else nil
 	local httpLib: any = http
-	local requestApi: any = request or http_request or (if type(httpLib) == "table" then httpLib.request else nil)
-	local isfolderApi: any = isfolder
-	local makefolderApi: any = makefolder
-	local isfileApi: any = isfile
-	local readfileApi: any = readfile
-	local writefileApi: any = writefile
-	local delfileApi: any = delfile
-	local listfilesApi: any = listfiles
+	local getgenvApi: any = if type(getgenv) == "function" then getgenv else nil
+
+	local function safeGetGlobalEnv(): { [string]: any }?
+		if getgenvApi == nil then
+			return nil
+		end
+		local ok, env = pcall(getgenvApi)
+		if ok and type(env) == "table" then
+			return env
+		end
+		return nil
+	end
+
+	local function resolveRequestApi(): any?
+		if type(request) == "function" then
+			return request
+		end
+		if type(http_request) == "function" then
+			return http_request
+		end
+		if type(httpLib) == "table" then
+			local okHttp, httpRequestFn = pcall(function()
+				return httpLib.request
+			end)
+			if okHttp and type(httpRequestFn) == "function" then
+				return httpRequestFn
+			end
+		end
+		local globalEnv = safeGetGlobalEnv()
+		if globalEnv ~= nil then
+			local okGenvReq, genvRequestFn = pcall(function()
+				return globalEnv.httprequest
+			end)
+			if okGenvReq and type(genvRequestFn) == "function" then
+				return genvRequestFn
+			end
+		end
+		return nil
+	end
+
+	local requestApi: any = resolveRequestApi()
+	local isfolderApi: any = if type(isfolder) == "function" then isfolder else nil
+	local makefolderApi: any = if type(makefolder) == "function" then makefolder else nil
+	local isfileApi: any = if type(isfile) == "function" then isfile else nil
+	local readfileApi: any = if type(readfile) == "function" then readfile else nil
+	local writefileApi: any = if type(writefile) == "function" then writefile else nil
+	local delfileApi: any = if type(delfile) == "function" then delfile else nil
+	local listfilesApi: any = if type(listfiles) == "function" then listfiles else nil
 	local setclipboardApi: any = setclipboard or toclipboard
-	local getgenvApi: any = getgenv
 	local drawingApi: any = Drawing
 	local drawingNewApi: any = if drawingApi ~= nil then drawingApi.new else nil
 	local cryptApi: any = crypt
@@ -90,6 +132,10 @@ __modules["Core/Services"] = function()
 		return screenGui.Parent
 	end
 
+	function Services.hasCustomAsset(): boolean
+		return getcustomassetApi ~= nil
+	end
+
 	function Services.getCustomAsset(filePath: string): string
 		if getcustomassetApi == nil then
 			return ""
@@ -102,17 +148,19 @@ __modules["Core/Services"] = function()
 	end
 
 	function Services.httpGetBinary(url: string): (boolean, string)
-		if requestApi == nil then
+		local activeRequest = requestApi or resolveRequestApi()
+		if activeRequest == nil then
 			return false, ""
 		end
-		local ok, response = pcall(requestApi, {
+		requestApi = activeRequest
+		local ok, response = pcall(activeRequest, {
 			Url = url,
 			Method = "GET",
 		})
 		if ok and type(response) == "table" and type(response.Body) == "string" then
-			local succeeded = response.Success == true
-				or (response.Success == nil and type(response.StatusCode) == "number" and response.StatusCode >= 200 and response.StatusCode < 300)
-			if succeeded then
+			local statusCode = response.StatusCode
+			local hasValidStatus = type(statusCode) == "number" and statusCode >= 200 and statusCode <= 299
+			if hasValidStatus or response.Success == true then
 				return true, response.Body
 			end
 		end
@@ -152,12 +200,16 @@ __modules["Core/Services"] = function()
 		_verifiedFolders = {} :: { [string]: boolean },
 	}
 
-	function FileSystem.isAvailable(): boolean
+	function FileSystem.canReadWrite(): boolean
 		return isfolderApi ~= nil
 			and makefolderApi ~= nil
 			and isfileApi ~= nil
 			and readfileApi ~= nil
 			and writefileApi ~= nil
+	end
+
+	function FileSystem.isAvailable(): boolean
+		return FileSystem.canReadWrite()
 			and delfileApi ~= nil
 			and listfilesApi ~= nil
 	end
@@ -319,14 +371,7 @@ __modules["Core/Services"] = function()
 	end
 
 	function Services.getGlobalEnv(): { [string]: any }?
-		if getgenvApi == nil then
-			return nil
-		end
-		local ok, env = pcall(getgenvApi)
-		if ok and type(env) == "table" then
-			return env
-		end
-		return nil
+		return safeGetGlobalEnv()
 	end
 
 	local textBoundsParamsPool: { GetTextBoundsParams } = {}

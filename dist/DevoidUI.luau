@@ -20,18 +20,60 @@ __modules["Core/Services"] = function()
 	-- Isolate SUNC executor globals and official aliases once at the adapter boundary.
 	local clonerefApi: any = cloneref or clonereference
 	local gethuiApi: any = gethui or get_hidden_gui
-	local getcustomassetApi: any = getcustomasset
+	local getcustomassetApi: any = if type(getcustomasset) == "function"
+		then getcustomasset
+		elseif type(getsynasset) == "function" then getsynasset
+		else nil
 	local httpLib: any = http
-	local requestApi: any = request or http_request or (if type(httpLib) == "table" then httpLib.request else nil)
-	local isfolderApi: any = isfolder
-	local makefolderApi: any = makefolder
-	local isfileApi: any = isfile
-	local readfileApi: any = readfile
-	local writefileApi: any = writefile
-	local delfileApi: any = delfile
-	local listfilesApi: any = listfiles
+	local getgenvApi: any = if type(getgenv) == "function" then getgenv else nil
+
+	local function safeGetGlobalEnv(): { [string]: any }?
+		if getgenvApi == nil then
+			return nil
+		end
+		local ok, env = pcall(getgenvApi)
+		if ok and type(env) == "table" then
+			return env
+		end
+		return nil
+	end
+
+	local function resolveRequestApi(): any?
+		if type(request) == "function" then
+			return request
+		end
+		if type(http_request) == "function" then
+			return http_request
+		end
+		if type(httpLib) == "table" then
+			local okHttp, httpRequestFn = pcall(function()
+				return httpLib.request
+			end)
+			if okHttp and type(httpRequestFn) == "function" then
+				return httpRequestFn
+			end
+		end
+		local globalEnv = safeGetGlobalEnv()
+		if globalEnv ~= nil then
+			local okGenvReq, genvRequestFn = pcall(function()
+				return globalEnv.httprequest
+			end)
+			if okGenvReq and type(genvRequestFn) == "function" then
+				return genvRequestFn
+			end
+		end
+		return nil
+	end
+
+	local requestApi: any = resolveRequestApi()
+	local isfolderApi: any = if type(isfolder) == "function" then isfolder else nil
+	local makefolderApi: any = if type(makefolder) == "function" then makefolder else nil
+	local isfileApi: any = if type(isfile) == "function" then isfile else nil
+	local readfileApi: any = if type(readfile) == "function" then readfile else nil
+	local writefileApi: any = if type(writefile) == "function" then writefile else nil
+	local delfileApi: any = if type(delfile) == "function" then delfile else nil
+	local listfilesApi: any = if type(listfiles) == "function" then listfiles else nil
 	local setclipboardApi: any = setclipboard or toclipboard
-	local getgenvApi: any = getgenv
 	local drawingApi: any = Drawing
 	local drawingNewApi: any = if drawingApi ~= nil then drawingApi.new else nil
 	local cryptApi: any = crypt
@@ -90,6 +132,10 @@ __modules["Core/Services"] = function()
 		return screenGui.Parent
 	end
 
+	function Services.hasCustomAsset(): boolean
+		return getcustomassetApi ~= nil
+	end
+
 	function Services.getCustomAsset(filePath: string): string
 		if getcustomassetApi == nil then
 			return ""
@@ -102,17 +148,19 @@ __modules["Core/Services"] = function()
 	end
 
 	function Services.httpGetBinary(url: string): (boolean, string)
-		if requestApi == nil then
+		local activeRequest = requestApi or resolveRequestApi()
+		if activeRequest == nil then
 			return false, ""
 		end
-		local ok, response = pcall(requestApi, {
+		requestApi = activeRequest
+		local ok, response = pcall(activeRequest, {
 			Url = url,
 			Method = "GET",
 		})
 		if ok and type(response) == "table" and type(response.Body) == "string" then
-			local succeeded = response.Success == true
-				or (response.Success == nil and type(response.StatusCode) == "number" and response.StatusCode >= 200 and response.StatusCode < 300)
-			if succeeded then
+			local statusCode = response.StatusCode
+			local hasValidStatus = type(statusCode) == "number" and statusCode >= 200 and statusCode <= 299
+			if hasValidStatus or response.Success == true then
 				return true, response.Body
 			end
 		end
@@ -152,12 +200,16 @@ __modules["Core/Services"] = function()
 		_verifiedFolders = {} :: { [string]: boolean },
 	}
 
-	function FileSystem.isAvailable(): boolean
+	function FileSystem.canReadWrite(): boolean
 		return isfolderApi ~= nil
 			and makefolderApi ~= nil
 			and isfileApi ~= nil
 			and readfileApi ~= nil
 			and writefileApi ~= nil
+	end
+
+	function FileSystem.isAvailable(): boolean
+		return FileSystem.canReadWrite()
 			and delfileApi ~= nil
 			and listfilesApi ~= nil
 	end
@@ -319,14 +371,7 @@ __modules["Core/Services"] = function()
 	end
 
 	function Services.getGlobalEnv(): { [string]: any }?
-		if getgenvApi == nil then
-			return nil
-		end
-		local ok, env = pcall(getgenvApi)
-		if ok and type(env) == "table" then
-			return env
-		end
-		return nil
+		return safeGetGlobalEnv()
 	end
 
 	local textBoundsParamsPool: { GetTextBoundsParams } = {}
@@ -2047,6 +2092,126 @@ __modules["Core/Layout"] = function()
 	end
 
 	return Layout
+end
+
+__modules["Core/FontLoader"] = function()
+	local Services = __require("Core/Services")
+
+	local FontLoader = {}
+
+	local GLOBAL_CACHE_KEY = "_DevoidUiCozetteVectorFont"
+	local FONT_FOLDER = "devoid/fonts"
+	local TTF_PATH = "devoid/fonts/CozetteVector.ttf"
+	local JSON_PATH = "devoid/fonts/CozetteVector.json"
+	local MIN_FONT_BYTES = 1024
+
+	local CANDIDATE_URLS: { string } = {
+		"https://github.com/the-moonwitch/Cozette/releases/download/v.3.0.0/CozetteVector.ttf",
+		"https://github.com/slavfox/Cozette/releases/latest/download/CozetteVector.ttf",
+	}
+
+	local VALID_FONT_HEADERS: { [string]: boolean } = {
+		["\0\1\0\0"] = true,
+		["true"] = true,
+		["ttcf"] = true,
+		["OTTO"] = true,
+	}
+
+	local function isValidFontBytes(data: any): boolean
+		if type(data) ~= "string" or #data < MIN_FONT_BYTES then
+			return false
+		end
+		local header = string.sub(data, 1, 4)
+		return VALID_FONT_HEADERS[header] == true
+	end
+
+	function FontLoader.loadCozetteVector(): Font?
+		local globalEnv = Services.getGlobalEnv()
+		if globalEnv ~= nil then
+			local okCache, cachedFont = pcall(function()
+				return globalEnv[GLOBAL_CACHE_KEY]
+			end)
+			if okCache and typeof(cachedFont) == "Font" then
+				return cachedFont :: Font
+			end
+		end
+
+		if not Services.FileSystem.canReadWrite() or not Services.hasCustomAsset() then
+			return nil
+		end
+
+		if not Services.FileSystem.ensureFolderTree(FONT_FOLDER) then
+			return nil
+		end
+
+		local okRead, cachedBytes = Services.FileSystem.safeReadFile(TTF_PATH)
+		local hasValidTtf = okRead and isValidFontBytes(cachedBytes)
+
+		if not hasValidTtf then
+			for _, candidateUrl in CANDIDATE_URLS do
+				local okHttp, body = Services.httpGetBinary(candidateUrl)
+				if okHttp and isValidFontBytes(body) then
+					local okWrite = Services.FileSystem.safeWriteFile(TTF_PATH, body)
+					if okWrite then
+						hasValidTtf = true
+						break
+					end
+				end
+			end
+		end
+
+		if not hasValidTtf then
+			return nil
+		end
+
+		local ttfAsset = Services.getCustomAsset(TTF_PATH)
+		if ttfAsset == "" then
+			return nil
+		end
+
+		local okEncode, encodedJson = pcall(Services.HttpService.JSONEncode, Services.HttpService, {
+			name = "CozetteVector",
+			faces = {
+				{
+					name = "Regular",
+					weight = 400,
+					style = "normal",
+					assetId = ttfAsset,
+				},
+			},
+		})
+		if not okEncode or type(encodedJson) ~= "string" or encodedJson == "" then
+			return nil
+		end
+
+		-- Rewrite the family JSON every session so session-scoped getcustomasset URIs remain valid.
+		local okWriteJson = Services.FileSystem.safeWriteFile(JSON_PATH, encodedJson)
+		if not okWriteJson then
+			return nil
+		end
+
+		local jsonAsset = Services.getCustomAsset(JSON_PATH)
+		if jsonAsset == "" then
+			return nil
+		end
+
+		local okFont, loadedFont = pcall(function()
+			return Font.new(jsonAsset, Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+		end)
+		if not okFont or typeof(loadedFont) ~= "Font" then
+			return nil
+		end
+
+		if globalEnv ~= nil then
+			pcall(function()
+				globalEnv[GLOBAL_CACHE_KEY] = loadedFont
+			end)
+		end
+
+		return loadedFont :: Font
+	end
+
+	return FontLoader
 end
 
 __modules["Components/Common"] = function()
@@ -16508,6 +16673,7 @@ __modules["Init"] = function()
 	local Input = __require("Core/Input")
 	local Layout = __require("Core/Layout")
 	local Theme = __require("Core/Theme")
+	local FontLoader = __require("Core/FontLoader")
 	local Overlay = __require("Core/Overlay")
 	local Icons = __require("Core/Icons")
 	local Common = __require("Components/Common")
@@ -17073,6 +17239,13 @@ __modules["Init"] = function()
 		table.clear(Registry.playerDropdowns)
 		table.clear(Registry.teamDropdowns)
 		table.clear(Registry.unloadCallbacks)
+	end
+
+	local defaultFont = FontLoader.loadCozetteVector()
+	if defaultFont ~= nil then
+		Library:RegisterFontPreset("cozettevector", defaultFont)
+		Library:SetFont("cozettevector")
+		Library:SetMonoFont("cozettevector")
 	end
 
 	return Library
