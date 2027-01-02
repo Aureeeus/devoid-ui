@@ -1133,17 +1133,18 @@ describe("Bundled DevoidUI & SUNC Adapter Invariants", function()
 		Library:SetIconFolder("DevoidTest/icons")
 		Library:SetIconBaseUrl("https://cdn.example.com/lucide/")
 
+		local beforeIconHttp = httpRequestCount
 		local tab1 = iconsSection:AddTab("Visuals", "eye")
 		assertTrue(tab1.IconImage.Visible, "Expected short icon name to resolve via BaseUrl + getcustomasset")
 		assertFalse(tab1.GlyphLabel.Visible, "Expected fallback glyph to hide once icon loaded")
 		assertEqual(tab1.IconImage.Size.X.Offset, 30, "Expected 30px icon size with 3 total tabs")
 		assertEqual(tab1.NavTitle.Text, "visuals", "Expected lowercase tab label")
-		assertEqual(httpRequestCount, 1, "Expected 1 HTTP request for 'eye'")
+		assertEqual(httpRequestCount, beforeIconHttp + 1, "Expected 1 HTTP request for 'eye'")
 
 		-- Re-using the same icon hits O(1) in-memory cache with 0 additional HTTP requests
 		local tab2 = iconsSection:AddTab("VisualsMirror", "eye")
 		assertEqual(tab2.IconImage.Image, tab1.IconImage.Image, "Cached icon asset mismatch")
-		assertEqual(httpRequestCount, 1, "Expected zero extra HTTP requests on cached icon")
+		assertEqual(httpRequestCount, beforeIconHttp + 1, "Expected zero extra HTTP requests on cached icon")
 
 		-- Reject non-PNG responses without poisoning local cache
 		local badTab = iconsSection:AddTab("Broken", "https://cdn.example.com/notpng.png")
@@ -5951,6 +5952,347 @@ describe("DEVOID Custom Loader Screen & Separate-Thread Sync", function()
 		assertEqual(lib.KeybindFrame.Position.X.Offset, 972, "KeybindList must clamp against new Width (1280 - 300 - 8)")
 
 		lib:Unload()
+	end)
+end)
+
+describe("Built-in CozetteVector Default Font Loader", function()
+	local URL_PRIMARY = "https://github.com/the-moonwitch/Cozette/releases/download/v.3.0.0/CozetteVector.ttf"
+	local URL_FALLBACK = "https://github.com/slavfox/Cozette/releases/latest/download/CozetteVector.ttf"
+
+	local function makeValidFontBytes(header: string?): string
+		return (header or "\0\1\0\0") .. string.rep("F", 1020)
+	end
+
+	local function createFontTestEnv(overrides: { [string]: any }?)
+		local files: { [string]: string } = {}
+		local folders: { [string]: boolean } = {}
+		local genvTable: { [string]: any } = {}
+		local counters = {
+			http = 0,
+			read = 0,
+			write = 0,
+			asset = 0,
+			fontNew = 0,
+		}
+		local requestedUrls: { string } = {}
+		local fontNewCalls: { { family: any, weight: any, style: any } } = {}
+
+		local envCopy: { [string]: any } = {}
+		for k, v in env do
+			envCopy[k] = v
+		end
+		local clonedEnv = setmetatable(envCopy, { __index = getfenv() })
+		clonedEnv.getgenv = function()
+			return genvTable
+		end
+		clonedEnv.isfolder = function(path: string)
+			return folders[path] == true
+		end
+		clonedEnv.makefolder = function(path: string)
+			folders[path] = true
+		end
+		clonedEnv.isfile = function(path: string)
+			return files[path] ~= nil
+		end
+		clonedEnv.readfile = function(path: string)
+			counters.read += 1
+			return files[path]
+		end
+		clonedEnv.writefile = function(path: string, contents: string)
+			counters.write += 1
+			files[path] = contents
+		end
+		clonedEnv.delfile = function(path: string)
+			files[path] = nil
+		end
+		clonedEnv.listfiles = function(folderPath: string)
+			local prefix = folderPath .. "/"
+			local out = {}
+			for path in files do
+				if string.sub(path, 1, #prefix) == prefix then
+					table.insert(out, path)
+				end
+			end
+			return out
+		end
+		clonedEnv.getcustomasset = function(path: string)
+			counters.asset += 1
+			return "rbxasset://custom/" .. path
+		end
+		clonedEnv.request = function(opts: { Url: string })
+			counters.http += 1
+			table.insert(requestedUrls, opts.Url)
+			if opts.Url == URL_PRIMARY then
+				return { Success = true, StatusCode = 200, Body = makeValidFontBytes("\0\1\0\0") }
+			end
+			return { Success = false, StatusCode = 404, Body = "" }
+		end
+		clonedEnv.Font = {
+			fromEnum = env.Font.fromEnum,
+			new = function(family: any, weight: any, style: any)
+				counters.fontNew += 1
+				table.insert(fontNewCalls, { family = family, weight = weight, style = style })
+				return env.Font.new(family, weight, style)
+			end,
+		}
+
+		if overrides ~= nil then
+			for key, value in overrides do
+				if value == false then
+					clonedEnv[key] = nil
+				else
+					clonedEnv[key] = value
+				end
+			end
+		end
+
+		return clonedEnv, files, folders, genvTable, counters, requestedUrls, fontNewCalls
+	end
+
+	local function collectTextInstances(root: any, out: { any })
+		if not root or not root._children then
+			return
+		end
+		for child in root._children do
+			if child.ClassName == "TextLabel" or child.ClassName == "TextButton" or child.ClassName == "TextBox" then
+				table.insert(out, child)
+			end
+			collectTextInstances(child, out)
+		end
+	end
+
+	test("downloads, validates, caches, and applies CozetteVector to Window, HUD, and notifications", function()
+		local testEnv, files, folders, genvTable, counters, requestedUrls, fontNewCalls = createFontTestEnv()
+		local lib = loadDevoidBundle(testEnv)
+
+		assertEqual(counters.http, 1, "Expected 1 HTTP request on cold CozetteVector load")
+		assertEqual(requestedUrls[1], URL_PRIMARY, "Expected primary GitHub release URL first")
+		assertTrue(folders["devoid"] and folders["devoid/fonts"], "Expected devoid/fonts folder tree created")
+		assertTrue(files["devoid/fonts/CozetteVector.ttf"] ~= nil, "Expected CozetteVector.ttf saved")
+		assertTrue(files["devoid/fonts/CozetteVector.json"] ~= nil, "Expected CozetteVector.json saved")
+
+		local decodedJson = parseJson(files["devoid/fonts/CozetteVector.json"])
+		assertEqual(decodedJson.name, "CozetteVector", "Expected JSON font name 'CozetteVector'")
+		assertEqual(#decodedJson.faces, 1, "Expected single Regular face in JSON")
+		assertEqual(decodedJson.faces[1].name, "Regular", "Expected Regular face name")
+		assertEqual(decodedJson.faces[1].weight, 400, "Expected weight 400")
+		assertEqual(decodedJson.faces[1].style, "normal", "Expected style 'normal'")
+		assertEqual(decodedJson.faces[1].assetId, "rbxasset://custom/devoid/fonts/CozetteVector.ttf", "Expected TTF custom asset URI")
+
+		assertEqual(#fontNewCalls, 1, "Expected Font.new called once")
+		assertEqual(fontNewCalls[1].family, "rbxasset://custom/devoid/fonts/CozetteVector.json", "Expected JSON custom asset URI in Font.new")
+		assertEqual(fontNewCalls[1].weight, testEnv.Enum.FontWeight.Regular, "Expected Enum.FontWeight.Regular")
+		assertEqual(fontNewCalls[1].style, testEnv.Enum.FontStyle.Normal, "Expected Enum.FontStyle.Normal")
+
+		assertEqual(lib.Theme.CurrentFontName, "cozettevector", "CurrentFontName should default to 'cozettevector'")
+		assertTrue(lib.Theme.FontPresets.cozettevector ~= nil, "Expected 'cozettevector' font preset registered")
+		local presetList = lib.Theme.getFontPresetNames()
+		local hasPreset = false
+		for _, name in presetList do
+			if name == "cozettevector" then
+				hasPreset = true
+				break
+			end
+		end
+		assertTrue(hasPreset, "getFontPresetNames should contain 'cozettevector'")
+		assertEqual(lib.Theme.Fonts.Primary, genvTable._DevoidUiCozetteVectorFont, "Primary font should match getgenv cache")
+		assertEqual(lib.Theme.Fonts.PrimaryMedium, lib.Theme.Fonts.Primary, "PrimaryMedium should match CozetteVector")
+		assertEqual(lib.Theme.Fonts.PrimaryBold, lib.Theme.Fonts.Primary, "PrimaryBold should match CozetteVector")
+		assertEqual(lib.Theme.Fonts.Mono, lib.Theme.Fonts.Primary, "Mono font should match CozetteVector")
+
+		local win = lib:CreateWindow({ Title = "Devoid", Subtitle = "v1", AutoShow = true, FlipAnimation = false })
+		local tab = win:AddTab("main", "main")
+		local group = tab:AddLeftGroupbox("controls")
+		local tog = group:AddToggle("TestTog", { Text = "Enable", Default = true })
+		tog:AddKeyPicker("TestKey", { Default = "F", Mode = "Toggle", SyncToggleState = true })
+		group:AddSlider("TestSlider", { Text = "Speed", Default = 10, Min = 0, Max = 50, Compact = true })
+		group:AddDropdown("TestDrop", { Text = "Mode", Values = { "A", "B" }, Default = "A" })
+		group:AddInput("TestInput", { Text = "Name", Default = "abc" })
+		group:AddButton({ Text = "Run" })
+
+		lib:SetWatermark("devoid | test")
+		lib:SetWatermarkVisibility(true)
+		lib:SetKeybindListVisibility(true)
+		lib:Notify("Ready", "CozetteVector active", 3, "Success")
+
+		local textInstances = {}
+		collectTextInstances(win.MainFrame.Parent, textInstances)
+		assertTrue(#textInstances > 10, "Expected UI text instances created")
+		for _, inst in textInstances do
+			if inst.FontFace ~= nil then
+				assertEqual(inst.FontFace, lib.Theme.Fonts.Primary, "All UI text instances should default to CozetteVector")
+			end
+		end
+
+		-- SetFont and SetMonoFont overrides continue working normally
+		assertTrue(lib:SetFont("code"), "SetFont('code') override should succeed")
+		assertEqual(lib.Theme.CurrentFontName, "code", "CurrentFontName should update to 'code'")
+		assertEqual(lib.Theme.Fonts.Primary.Enum, testEnv.Enum.Font.Code, "Primary should switch to Code")
+		assertEqual(lib.Theme.Fonts.Mono, genvTable._DevoidUiCozetteVectorFont, "Mono should remain CozetteVector until SetMonoFont")
+		assertTrue(lib:SetMonoFont("robotomono"), "SetMonoFont('robotomono') should succeed")
+		assertEqual(lib.Theme.Fonts.Mono.Enum, testEnv.Enum.Font.RobotoMono, "Mono should switch to RobotoMono")
+		assertTrue(lib:SetFont("cozettevector"), "SetFont('cozettevector') should restore CozetteVector")
+		assertEqual(lib.Theme.Fonts.Primary, genvTable._DevoidUiCozetteVectorFont, "Primary should restore cached CozetteVector")
+
+		lib:Unload()
+	end)
+
+	test("reuses getgenv() cached Font on re-execute with zero HTTP, file, or asset calls", function()
+		local testEnv, _, _, genvTable, counters = createFontTestEnv()
+		local firstLib = loadDevoidBundle(testEnv)
+		local cachedFont = genvTable._DevoidUiCozetteVectorFont
+		assertTrue(cachedFont ~= nil, "Expected _DevoidUiCozetteVectorFont populated")
+
+		local httpBefore = counters.http
+		local readBefore = counters.read
+		local writeBefore = counters.write
+		local assetBefore = counters.asset
+		local fontNewBefore = counters.fontNew
+
+		local secondLib = loadDevoidBundle(testEnv)
+		assertEqual(counters.http, httpBefore, "Re-execute should trigger 0 HTTP requests")
+		assertEqual(counters.read, readBefore, "Re-execute should trigger 0 file reads")
+		assertEqual(counters.write, writeBefore, "Re-execute should trigger 0 file writes")
+		assertEqual(counters.asset, assetBefore, "Re-execute should trigger 0 getcustomasset calls")
+		assertEqual(counters.fontNew, fontNewBefore, "Re-execute should trigger 0 Font.new calls")
+		assertEqual(secondLib.Theme.CurrentFontName, "cozettevector", "Re-execute should keep 'cozettevector' active")
+		assertEqual(secondLib.Theme.Fonts.Primary, cachedFont, "Re-execute Primary should reuse cached Font")
+		assertEqual(secondLib.Theme.Fonts.Mono, cachedFont, "Re-execute Mono should reuse cached Font")
+		assertTrue(secondLib.Theme.FontPresets.cozettevector ~= nil, "Re-execute should register 'cozettevector' preset")
+
+		firstLib:Unload()
+		secondLib:Unload()
+	end)
+
+	test("reuses valid on-disk TTF without HTTP when getgenv() cache is empty", function()
+		local testEnv, files, folders, _, counters = createFontTestEnv()
+		folders["devoid"] = true
+		folders["devoid/fonts"] = true
+		files["devoid/fonts/CozetteVector.ttf"] = makeValidFontBytes("OTTO")
+
+		local lib = loadDevoidBundle(testEnv)
+		assertEqual(counters.http, 0, "Valid cached TTF on disk should trigger 0 HTTP requests")
+		assertEqual(counters.read, 1, "Expected cached TTF read once")
+		assertEqual(lib.Theme.CurrentFontName, "cozettevector", "Should load CozetteVector from disk cache")
+		assertTrue(files["devoid/fonts/CozetteVector.json"] ~= nil, "Should refresh CozetteVector.json")
+		lib:Unload()
+	end)
+
+	test("falls back to second URL and accepts all valid SFNT/OTF magic headers", function()
+		for _, magic in { "\0\1\0\0", "true", "ttcf", "OTTO" } do
+			local requested: { string } = {}
+			local testEnv = createFontTestEnv({
+				request = function(opts: { Url: string })
+					table.insert(requested, opts.Url)
+					if opts.Url == URL_PRIMARY then
+						return "executor network error string"
+					end
+					return { StatusCode = 206, Body = makeValidFontBytes(magic) }
+				end,
+			})
+			local lib = loadDevoidBundle(testEnv)
+			assertEqual(#requested, 2, "Should try primary URL then fallback URL")
+			assertEqual(requested[1], URL_PRIMARY, "First URL mismatch")
+			assertEqual(requested[2], URL_FALLBACK, "Fallback URL mismatch")
+			assertEqual(lib.Theme.CurrentFontName, "cozettevector", "Expected CozetteVector loaded for magic " .. magic)
+			lib:Unload()
+		end
+	end)
+
+	test("supports http_request, http.request, getgenv().httprequest, getsynasset, and partial FS APIs", function()
+		-- 1. http_request + getsynasset + missing delfile/listfiles
+		local envHttpReq = createFontTestEnv({
+			request = false,
+			getcustomasset = false,
+			delfile = false,
+			listfiles = false,
+			http_request = function(_)
+				return { Success = true, Body = makeValidFontBytes("\0\1\0\0") }
+			end,
+			getsynasset = function(path: string)
+				return "rbxasset://syn/" .. path
+			end,
+		})
+		local lib1 = loadDevoidBundle(envHttpReq)
+		assertEqual(lib1.Theme.CurrentFontName, "cozettevector", "Expected http_request + getsynasset to succeed")
+		lib1:Unload()
+
+		-- 2. http.request
+		local envHttpTable = createFontTestEnv({
+			request = false,
+			http = {
+				request = function(_)
+					return { StatusCode = 200, Body = makeValidFontBytes("ttcf") }
+				end,
+			},
+		})
+		local lib2 = loadDevoidBundle(envHttpTable)
+		assertEqual(lib2.Theme.CurrentFontName, "cozettevector", "Expected http.request to succeed")
+		lib2:Unload()
+
+		-- 3. getgenv().httprequest
+		local envGenvReq, _, _, genvTable = createFontTestEnv({
+			request = false,
+		})
+		genvTable.httprequest = function(_)
+			return { StatusCode = 200, Body = makeValidFontBytes("true") }
+		end
+		local lib3 = loadDevoidBundle(envGenvReq)
+		assertEqual(lib3.Theme.CurrentFontName, "cozettevector", "Expected getgenv().httprequest to succeed")
+		lib3:Unload()
+	end)
+
+	test("falls back silently to Enum.Font.Code on HTTP, validation, missing API, or Font.new failure", function()
+		local failureCases: { { name: string, overrides: { [string]: any } } } = {
+			{
+				name = "all HTTP requests fail with error string",
+				overrides = {
+					request = function() return "connection refused" end,
+				},
+			},
+			{
+				name = "HTTP returns < 1024 bytes",
+				overrides = {
+					request = function() return { Success = true, StatusCode = 200, Body = "\0\1\0\0" .. string.rep("A", 100) } end,
+				},
+			},
+			{
+				name = "HTTP returns invalid magic header",
+				overrides = {
+					request = function() return { Success = true, StatusCode = 200, Body = "<html>" .. string.rep("X", 2048) } end,
+				},
+			},
+			{
+				name = "missing writefile",
+				overrides = { writefile = false },
+			},
+			{
+				name = "missing getcustomasset and getsynasset",
+				overrides = { getcustomasset = false, getsynasset = false },
+			},
+			{
+				name = "Font.new throws error",
+				overrides = {
+					Font = {
+						fromEnum = env.Font.fromEnum,
+						new = function() error("Font.new failed") end,
+					},
+				},
+			},
+		}
+
+		for _, case in failureCases do
+			local testEnv, files, _, genvTable = createFontTestEnv(case.overrides)
+			local lib = loadDevoidBundle(testEnv)
+			assertEqual(lib.Theme.CurrentFontName, "code", case.name .. ": should fall back to 'code'")
+			assertEqual(lib.Theme.Fonts.Primary.Enum, testEnv.Enum.Font.Code, case.name .. ": Primary should be Enum.Font.Code")
+			assertEqual(lib.Theme.Fonts.Mono.Enum, testEnv.Enum.Font.Code, case.name .. ": Mono should be Enum.Font.Code")
+			assertNil(genvTable._DevoidUiCozetteVectorFont, case.name .. ": should not cache failed font")
+			if case.name == "HTTP returns < 1024 bytes" or case.name == "HTTP returns invalid magic header" then
+				assertNil(files["devoid/fonts/CozetteVector.ttf"], case.name .. ": invalid bytes must not be written to disk")
+			end
+			lib:Unload()
+		end
 	end)
 end)
 
