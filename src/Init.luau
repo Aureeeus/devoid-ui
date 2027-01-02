@@ -5,6 +5,7 @@ local Registry = require("./Core/Registry")
 local Input = require("./Core/Input")
 local Layout = require("./Core/Layout")
 local Theme = require("./Core/Theme")
+local FontLoader = require("./Core/FontLoader")
 local Overlay = require("./Core/Overlay")
 local Icons = require("./Core/Icons")
 local Common = require("./Components/Common")
@@ -571,6 +572,13 @@ function Library:Unload()
 	table.clear(Registry.playerDropdowns)
 	table.clear(Registry.teamDropdowns)
 	table.clear(Registry.unloadCallbacks)
+end
+
+local defaultFont = FontLoader.loadCozetteVector()
+if defaultFont ~= nil then
+	Library:RegisterFontPreset("cozettevector", defaultFont)
+	Library:SetFont("cozettevector")
+	Library:SetMonoFont("cozettevector")
 end
 
 return Library
